@@ -1,0 +1,24 @@
+--app
+shift-view
+--compat
+nbt-evo-dev
+--bridge
+1.6
+--bridge-uses
+show,controller
+--bridge-optional
+status,car-data,files
+--bridge-cds
+engine.RPMSpeed,driving.speedActual
+--bridge-files
+txt|1|1
+--property
+Menu|Shift View
+--text
+Displays engine RPM and road speed with a selectable shift indicator.
+--text
+The shift indicator starts off. The selected threshold is stored in the app's private data directory.
+--text
+Optional: import gateway-ip.txt in Files to enable fixed vehicle reads over outbound TCP 6801.
+--text
+Direct reads are independent of Manager car data. The app uses UDP 42861 on loopback to coordinate readers.

@@ -1,0 +1,24 @@
+--app
+drive-view
+--compat
+nbt-evo-dev
+--bridge
+1.6
+--bridge-uses
+show,controller
+--bridge-optional
+status,car-data,files
+--bridge-cds
+engine.RPMSpeed,driving.speedActual,engine.temperature
+--bridge-files
+txt|1|1
+--property
+Menu|Drive View
+--text
+Shows road speed, engine RPM, oil temperature and calculated gauge boost.
+--text
+Boost requires both pressures from the configured gateway. Active ethanol is unavailable.
+--text
+Optional: import gateway-ip.txt in Files to enable fixed vehicle reads over outbound TCP 6801.
+--text
+Direct reads are independent of Manager car data. The app uses UDP 42861 on loopback to coordinate readers.

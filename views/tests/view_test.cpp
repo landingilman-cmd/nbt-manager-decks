@@ -1,0 +1,200 @@
+// Exercise the exact view, compressed artwork, input handling and on-disk state
+// linked in the corresponding native package. All sensor samples are test fixtures.
+#include "../view.hpp"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+namespace decks {
+struct ViewProbe {
+    static const char* label(const View& view, unsigned i) { return view.labels_[i]; }
+    static unsigned asset(const View& view, unsigned i) { return view.images_[i]; }
+    static const launch_timer& timer(const View& view) { return view.timer_; }
+    static bool menu(const View& view) { return view.options_; }
+    static unsigned last(const View& view) { return view.records_.last_ms; }
+};
+}
+using namespace decks;
+typedef ViewProbe P;
+static uint32_t pixels[View::Width * View::Height + 2];
+static const uint32_t guard = 0x15c04757;
+
+static void render(View& v, const char* out, const char* name) {
+    pixels[0] = pixels[View::Width * View::Height + 1] = guard;
+    assert(v.draw(pixels+1));
+    assert(!v.draw(pixels+1));
+    assert(pixels[0] == guard && pixels[View::Width * View::Height + 1] == guard);
+    size_t visible=0;
+    for (size_t i=1; i<=View::Width*View::Height; ++i) {
+        assert((pixels[i] >> 24) == 255u);
+        if (pixels[i] != pixels[1]) ++visible;
+    }
+    assert(visible > 100000);
+    char path[1024];
+    assert(snprintf(path,sizeof path,"%s/%s.ppm",out,name)<int(sizeof path));
+    FILE* f = fopen(path,"wb");
+    assert(f);
+    fprintf(f,"P6\n%d %d\n255\n",View::Width,View::Height);
+    for (unsigned y=0;y<View::Height;++y) {
+        unsigned char row[View::Width*3];
+        for(unsigned x=0;x<View::Width;++x) {
+            const uint32_t pixel=pixels[1+y*View::Width+x];
+            row[3*x]=static_cast<unsigned char>(pixel);
+            row[3*x+1]=static_cast<unsigned char>(pixel >> 8);
+            row[3*x+2]=static_cast<unsigned char>(pixel >> 16);
+        }
+        assert(fwrite(row,1,sizeof row,f)==sizeof row);
+    }
+    assert(fclose(f)==0);
+}
+
+static DeckReading sample(double v, uint64_t t, int source=DECK_LINK_HSFZ) {
+    DeckReading reading = {v,t,1,source};
+    return reading;
+}
+
+static void drive(const char* dir) {
+    View v(App::Drive,dir);
+    DeckTelemetry d={};
+    v.update(d,100);
+    assert(strcmp(P::label(v,0),"--")==0);
+    assert(strcmp(P::label(v,3),"Waiting for vehicle telemetry")==0);
+    d.updated_ms=200; d.transport=DECK_LINK_HSFZ;
+    d.rpm=sample(800,200); d.speed_kph=sample(0,200); d.boost_psi=sample(-0.01,200);
+    d.oil_c=sample(90,200); d.ethanol_pct=sample(43,200);
+    v.update(d,200);
+    assert(strcmp(P::label(v,0),"0.0")==0);
+    assert(strcmp(P::label(v,1),"43")==0);
+    assert(strcmp(P::label(v,2),"194.0")==0);
+    assert(P::asset(v,112)==58420);
+    d.ethanol_pct.valid=0;
+    v.update(d,215);
+    assert(strcmp(P::label(v,1),"--")==0 && strstr(P::label(v,3),"Active ethanol unavailable"));
+    render(v,dir,"DriveView-idle");
+    d.transport=DECK_LINK_MIXED;
+    d.oil_c.source=DECK_LINK_CDS;
+    v.update(d,216);
+    assert(strcmp(P::label(v,3),"HSFZ + CDS  |  Active ethanol unavailable")==0);
+    render(v,dir,"DriveView-mixed");
+    d.speed_kph=sample(100,250);
+    v.update(d,250);
+    assert(P::asset(v,111)==58426 && P::asset(v,112)==58422);  // 62 mph
+    assert(strstr(P::label(v,3),"Active ethanol unavailable"));
+    v.update(d,6750);
+    assert(strcmp(P::label(v,3),"Vehicle telemetry stale")==0);
+    assert(v.input(Input::Back,6750));
+}
+
+static void warm(const char* dir) {
+    View v(App::Warmup,dir);
+    DeckTelemetry d={};
+    d.transport=DECK_LINK_HSFZ;
+    for (unsigned i=0;i<=8;++i) {
+        const unsigned t=1000+i*1000;
+        d.updated_ms=t;
+        d.oil_c=sample(20.+0.5*i,t);
+        d.coolant_c=sample(50,t);
+        d.trans_c=sample(40.-0.5*i,t);
+        v.update(d,t);
+    }
+    assert(P::asset(v,60)==59017 && P::asset(v,61)==59015); // 75 F
+    assert(P::asset(v,80)==59032 && P::asset(v,81)==59033 && P::asset(v,82)==59034);
+    render(v,dir,"WarmupView-thermal-trends");
+    d.transport=DECK_LINK_CDS; d.updated_ms=9100;
+    d.oil_c=sample(24,9100,DECK_LINK_CDS); d.trans_c.valid=0;
+    v.update(d,9100);
+    assert(strcmp(P::label(v,0),"CDS  |  Vehicle data")==0);
+    assert(P::asset(v,80)==59031 && P::asset(v,82)==59035);
+    d.transport=DECK_LINK_MIXED; d.trans_c=sample(36,9100);
+    v.update(d,9101);
+    assert(strcmp(P::label(v,0),"HSFZ + CDS")==0 && P::asset(v,51)==59003);
+    render(v,dir,"WarmupView-mixed");
+    v.update(d,12600);
+    assert(P::asset(v,51)==59005 && P::asset(v,80)==59030);
+    assert(v.input(Input::Back,12600));
+}
+
+static void speed(View& v, DeckTelemetry& d, unsigned t, int kph) {
+    d.updated_ms=t;
+    d.speed_kph=sample(kph,t);
+    d.speed_kph.valid=kph>=0;
+    v.update(d,t);
+}
+
+static void sprint(const char* dir) {
+    View v(App::Sprint,dir);
+    DeckTelemetry d={};
+    d.transport=DECK_LINK_HSFZ;
+    v.update(d,10);
+    assert(P::asset(v,51)==kSprintStatus);
+    speed(v,d,100,0);
+    assert(P::timer(v).state==LT_ARMED && P::asset(v,51)==kSprintStatus+2);
+    render(v,dir,"SprintTimer-parked");
+    v.update(d,850);
+    assert(P::asset(v,51)==kSprintStatus+7 && P::timer(v).state==LT_IDLE);
+    speed(v,d,900,24);
+    assert(P::timer(v).state==LT_IDLE);
+    speed(v,d,1000,0); speed(v,d,1100,10);
+    assert(P::timer(v).state==LT_RUNNING);
+    speed(v,d,1150,-1);
+    assert(P::timer(v).state==LT_ABORTED && P::asset(v,51)==kSprintStatus);
+    speed(v,d,1200,0); speed(v,d,1300,8);
+    assert(P::timer(v).state==LT_RUNNING);
+    d.discontinuity=1; speed(v,d,1400,18);
+    assert(P::timer(v).state==LT_IDLE && P::last(v)==0);
+    d.discontinuity=0;
+    speed(v,d,1600,0); speed(v,d,1700,5); speed(v,d,1800,10);
+    speed(v,d,2050,35); speed(v,d,2300,60); speed(v,d,2550,85); speed(v,d,2750,105);
+    assert(P::timer(v).state==LT_DONE && P::last(v)==1065);
+    assert(P::timer(v).split30_ms==582 && P::asset(v,51)==kSprintStatus+5);
+    assert(P::asset(v,kSprintTraceModel)>kSprintTrace);
+    assert(P::asset(v,52)==kSprintProgress+kSprintProgressSteps);
+    View reopened(App::Sprint,dir); reopened.update(d,2800);
+    assert(P::last(reopened)==1065 && P::asset(reopened,79)==kSprintSmall+6);
+    assert(v.input(Input::Back,2800));
+}
+
+static void shift(const char* dir) {
+    View v(App::Shift,dir);
+    DeckTelemetry d={};
+    d.rpm=sample(6000,1000); d.speed_kph=sample(0,1000);
+    d.updated_ms=1000; d.transport=DECK_LINK_HSFZ;
+    v.update(d,1000);
+    assert(strcmp(P::label(v,1),"Off")==0 && P::asset(v,51)==61610);
+    assert(!v.input(Input::Options,1000) && P::menu(v));
+    assert(!v.input(Input::Back,1000) && !P::menu(v));
+    assert(!v.input(Input::Select,1000) && P::menu(v));
+    v.input(Input::Down,1000); v.input(Input::Down,1000); v.input(Input::Select,1000);
+    assert(!P::menu(v) && strcmp(P::label(v,1),"6,000 RPM")==0 && P::asset(v,51)==61618);
+    render(v,dir,"ShiftView-target");
+    v.input(Input::Options,1000);
+    render(v,dir,"ShiftView-options");
+    for(unsigned i=0;i<5;++i) v.input(Input::Down,1000);
+    v.input(Input::Select,1000);
+    assert(strcmp(P::label(v,3),"--")==0);
+    View reopened(App::Shift,dir); reopened.update(d,1750);
+    assert(strcmp(P::label(reopened,1),"6,000 RPM")==0 && P::asset(reopened,51)==61610);
+    assert(strcmp(P::label(reopened,0),"Telemetry stale")==0);
+    reopened.input(Input::Options,1750); reopened.input(Input::Up,1750);
+    reopened.input(Input::Select,1750);
+    View changed(App::Shift,dir); changed.update(d,1850);
+    assert(strcmp(P::label(changed,1),"5,800 RPM")==0);
+    View no_storage(App::Shift,""); no_storage.update(d,1900);
+    no_storage.input(Input::Select,1900); no_storage.input(Input::Down,1900);
+    no_storage.input(Input::Select,1900);
+    assert(strcmp(P::label(no_storage,1),"Off")==0 && strstr(P::label(no_storage,0),"could not be saved"));
+    assert(v.input(Input::Back,1900));
+}
+
+int main(int argc,char** argv) {
+    assert(argc==3);
+    const int index=atoi(argv[1]);
+    void (*tests[4])(const char*)={drive,sprint,warm,shift};
+    assert(index>=0 && index<4);
+    tests[index](argv[2]);
+    puts("passed native view, controller, validity and framebuffer checks");
+}

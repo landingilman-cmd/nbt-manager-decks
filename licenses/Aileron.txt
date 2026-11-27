@@ -1,0 +1,6 @@
+Aileron was designed by Sora Sagano (dot colon) and released into the public
+domain (CC0). The interface includes rasterized glyphs from Pillow's bundled
+Aileron Regular.
+
+https://dotcolon.net/fonts/aileron/
+https://github.com/python-pillow/Pillow/blob/13.0.0/src/PIL/ImageFont.py

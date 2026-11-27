@@ -1,0 +1,24 @@
+--app
+sprint-timer
+--compat
+nbt-evo-dev
+--bridge
+1.6
+--bridge-uses
+show,controller
+--bridge-optional
+status,car-data,files
+--bridge-cds
+driving.speedActual
+--bridge-files
+txt|1|1
+--property
+Menu|Sprint Timer
+--text
+Times acceleration from a standstill and displays a speed trace and saved records.
+--text
+Timing requires continuous fresh speed. A gap or change of source interrupts a run.
+--text
+Optional: import gateway-ip.txt in Files to enable fixed vehicle reads over outbound TCP 6801.
+--text
+Direct reads are independent of Manager car data. The app uses UDP 42861 on loopback to coordinate readers.
