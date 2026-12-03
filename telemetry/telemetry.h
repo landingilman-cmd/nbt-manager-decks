@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 typedef enum DeckProfile { DECK_DRIVE, DECK_SPRINT, DECK_WARMUP, DECK_SHIFT } DeckProfile;
-enum DeckTransport { DECK_LINK_UNKNOWN, DECK_LINK_SEARCHING, DECK_LINK_HSFZ, DECK_LINK_CDS, DECK_LINK_MOST, DECK_LINK_MIXED };
+enum DeckTransport { DECK_LINK_UNKNOWN, DECK_LINK_SEARCHING, DECK_LINK_DIAG, DECK_LINK_CDS, DECK_LINK_MOST, DECK_LINK_MIXED };
 typedef struct DeckReading {
     double value;
     uint64_t sampled_ms;
@@ -23,7 +23,7 @@ typedef struct DeckTelemetry {
 } DeckTelemetry;
 typedef struct DeckCollector DeckCollector;
 int deck_reading_fresh(const DeckReading *r, uint64_t now_ms, unsigned max_age_ms);
-DeckCollector *deck_telemetry_start(DeckProfile profile, const char *files_dir);
+DeckCollector *deck_telemetry_start(DeckProfile profile);
 void deck_telemetry_snapshot(DeckCollector *collector, DeckTelemetry *out);
 size_t deck_telemetry_drain(DeckCollector *collector, DeckTelemetry *out, size_t capacity);
 void deck_telemetry_stop(DeckCollector *collector);

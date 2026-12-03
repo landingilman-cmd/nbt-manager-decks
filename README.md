@@ -18,21 +18,18 @@ keep records and preferences in their respective app data directories.
 
 ## Optional diagnostic readings
 
-The default setup uses Manager car data. A user can opt into direct diagnostic
-reads by importing a single gateway address through the app's Files screen.
-Direct vehicle reads use an outbound connection to the configured link-local
-gateway on TCP port 6801, coordinated with other readers using a loopback
-UDP lock on port 42861. Each app has a fixed query list. See the
-[telemetry guide](telemetry/README.md) for signals, file format and setup.
+Grant Diagnostics in NBT Manager to enable the app's fixed read-only queries.
+Manager owns the vehicle connection. Car data works independently.
+See the [telemetry guide](telemetry/README.md) for the per-app signals.
 
-Target: NBT Evo, Manager compatibility ID `nbt-evo-dev`, bridge 1.6.
+Target: NBT Evo, application compatibility ID `nbt_6.5_armv7`, bridge 1.12.
 Native cross-builds and synthetic tests cover the submitted programs.
 Operation on a physical head unit and availability or cadence of live
 vehicle signals still need verification.
 
 ## Build and inspect
 
-Use Python 3.10 or later and the [NBTFoundry SDK at the pinned commit](https://github.com/NBTFoundry/sdk/tree/c04f03fe3e3ca086517abe8d72ba52514bcda472).
+Use Python 3.10 or later and the [NBTFoundry SDK at the pinned commit](https://github.com/NBTFoundry/sdk/tree/89c062b4fea98e76d3aefef6b1cf338e5a767cff).
 With a recursive SDK checkout in `../sdk`, run:
 
 ```sh

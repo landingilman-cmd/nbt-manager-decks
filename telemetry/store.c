@@ -24,11 +24,11 @@ void deck_store_snapshot(const DeckStore *s,uint64_t now,DeckTelemetry *out) {
     chosen[CH_OIL]=&out->oil_c; chosen[CH_COOLANT]=&out->coolant_c; chosen[CH_TRANS]=&out->trans_c;
     for (i=0;i<CH_COUNT;++i) if (deck_reading_fresh(chosen[i],now,deck_max_age((DeckChannel)i))) {
         if (chosen[i]->source==DECK_LINK_CDS) cds=1;
-        if (chosen[i]->source==DECK_LINK_HSFZ) hsfz=1;
+        if (chosen[i]->source==DECK_LINK_DIAG) hsfz=1;
     }
     if (cds && hsfz) out->transport=DECK_LINK_MIXED;
     else if (cds) out->transport=DECK_LINK_CDS;
-    else out->transport=s->online ? DECK_LINK_HSFZ : DECK_LINK_SEARCHING;
+    else out->transport=s->online ? DECK_LINK_DIAG : DECK_LINK_SEARCHING;
     out->connected=out->transport!=DECK_LINK_SEARCHING;
 }
 static void enqueue(DeckStore *s,uint64_t now,int gap_source) {
@@ -49,8 +49,8 @@ static void enqueue(DeckStore *s,uint64_t now,int gap_source) {
 }
 void deck_store_set(DeckStore *s,int source,DeckChannel ch,double value,int valid,uint64_t now,int gap) {
     DeckReading *r;
-    if ((unsigned)ch>=CH_COUNT || (source!=DECK_LINK_HSFZ && source!=DECK_LINK_CDS)) return;
-    r=source==DECK_LINK_HSFZ ? &s->hsfz[ch] : &s->cds[ch];
+    if ((unsigned)ch>=CH_COUNT || (source!=DECK_LINK_DIAG && source!=DECK_LINK_CDS)) return;
+    r=source==DECK_LINK_DIAG ? &s->hsfz[ch] : &s->cds[ch];
     if (now<r->sampled_ms) return;
     r->valid=valid;
     r->value=valid ? value : 0;

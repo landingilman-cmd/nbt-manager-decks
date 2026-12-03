@@ -108,8 +108,8 @@ bool available(const DeckReading& value, uint64_t now, unsigned age) {
 
 const char* sourceName(int source) {
     switch (source) {
-        case DECK_LINK_HSFZ: return "HSFZ";
-        case DECK_LINK_MIXED: return "HSFZ + CDS";
+        case DECK_LINK_DIAG: return "Diag";
+        case DECK_LINK_MIXED: return "Diag + CDS";
         case DECK_LINK_MOST: return "MOST";
         case DECK_LINK_CDS: return "CDS";
         default: return "";
@@ -250,10 +250,10 @@ void View::warmup() {
     // Original artwork supplies separate HSFZ/MOST/searching/stale badges. CDS uses
     // a new text label instead of borrowing a MOST identity.
     const bool mixed = current && last_.transport == DECK_LINK_MIXED;
-    const bool ethernet = mixed || last_.transport == DECK_LINK_HSFZ;
+    const bool ethernet = mixed || last_.transport == DECK_LINK_DIAG;
     image(51,59001u+(!last_.updated_ms ? 0 : !current ? 4 : local ? 3 : ethernet ? 2 : 1));
     const bool cds=local && last_.transport==DECK_LINK_CDS;
-    label(0,mixed ? "HSFZ + CDS" : cds ? "CDS  |  Vehicle data" : "");
+    label(0,mixed ? "Diag + CDS" : cds ? "CDS  |  Vehicle data" : "");
     for (unsigned i=0;i<3;++i) {
         const DeckReading& sample=*readings[i];
         unsigned badge=0,bar=59100;

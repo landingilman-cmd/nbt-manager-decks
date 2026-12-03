@@ -14,7 +14,7 @@ import shlex
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK_REV = "c04f03fe3e3ca086517abe8d72ba52514bcda472"
+SDK_REV = "89c062b4fea98e76d3aefef6b1cf338e5a767cff"
 PROGRAMS = ("DriveView", "SprintTimer", "WarmupView", "ShiftView")
 KH = {"EGL-Registry":"00de6df1cc738a7a9e138680273363cde5345123",
       "OpenGL-Registry":"6af574a14089ccfee87efe230ebcdd8742859813"}
@@ -106,7 +106,7 @@ class CrossBuild:
     def build(self, program):
         lib = self.sdk_library()
         names = ["runtime/screen_texture.cpp", "views/view.cpp", "views/original/launch_timer.c",
-                 "telemetry/collector.c", "telemetry/decoder.c", "telemetry/store.c", "telemetry/cds.cpp"]
+                 "telemetry/collector.cpp", "telemetry/decoder.c", "telemetry/store.c", "telemetry/cds.cpp"]
         shared = self.build_jobs([(ROOT / n, self.obj / (n + ".o"), []) for n in names])
         # The distributed package contains a single executable. Carry the
         # distribution notices inside it as well as in the source checkout.

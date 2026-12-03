@@ -1,17 +1,17 @@
 --app
 sprint-timer
 --compat
-nbt-evo-dev
+nbt_6.5_armv7
 --bridge
-1.6
+1.12
 --bridge-uses
 show,controller
 --bridge-optional
-status,car-data,files
+status,car-data,diag
 --bridge-cds
 driving.speedActual
---bridge-files
-txt|1|1
+--bridge-diag
+12:read
 --property
 Menu|Sprint Timer
 --text
@@ -19,6 +19,4 @@ Times acceleration from a standstill and displays a speed trace and saved record
 --text
 Timing requires continuous fresh speed. A gap or change of source interrupts a run.
 --text
-Optional: import gateway-ip.txt in Files to enable fixed vehicle reads over outbound TCP 6801.
---text
-Direct reads are independent of Manager car data. The app uses UDP 42861 on loopback to coordinate readers.
+Optional diagnostics use the read-only control units listed in NBT Manager.

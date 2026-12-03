@@ -124,7 +124,7 @@ int display(Lifecycle& bridge, uint32_t* frame) {
     video.swap();
     if (!bridge.send_ready()) return 1;
 
-    DeckCollector* collector = deck_telemetry_start(profile, bridge.files_dir());
+    DeckCollector* collector = deck_telemetry_start(profile);
     DeckCarData car_data(profile);
     nbt::controller::Input controller;
     Session session = {bridge, view};

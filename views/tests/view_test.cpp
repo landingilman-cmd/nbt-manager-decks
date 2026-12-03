@@ -52,7 +52,7 @@ static void render(View& v, const char* out, const char* name) {
     assert(fclose(f)==0);
 }
 
-static DeckReading sample(double v, uint64_t t, int source=DECK_LINK_HSFZ) {
+static DeckReading sample(double v, uint64_t t, int source=DECK_LINK_DIAG) {
     DeckReading reading = {v,t,1,source};
     return reading;
 }
@@ -63,7 +63,7 @@ static void drive(const char* dir) {
     v.update(d,100);
     assert(strcmp(P::label(v,0),"--")==0);
     assert(strcmp(P::label(v,3),"Waiting for vehicle telemetry")==0);
-    d.updated_ms=200; d.transport=DECK_LINK_HSFZ;
+    d.updated_ms=200; d.transport=DECK_LINK_DIAG;
     d.rpm=sample(800,200); d.speed_kph=sample(0,200); d.boost_psi=sample(-0.01,200);
     d.oil_c=sample(90,200); d.ethanol_pct=sample(43,200);
     v.update(d,200);
@@ -78,7 +78,7 @@ static void drive(const char* dir) {
     d.transport=DECK_LINK_MIXED;
     d.oil_c.source=DECK_LINK_CDS;
     v.update(d,216);
-    assert(strcmp(P::label(v,3),"HSFZ + CDS  |  Active ethanol unavailable")==0);
+    assert(strcmp(P::label(v,3),"Diag + CDS  |  Active ethanol unavailable")==0);
     render(v,dir,"DriveView-mixed");
     d.speed_kph=sample(100,250);
     v.update(d,250);
@@ -92,7 +92,7 @@ static void drive(const char* dir) {
 static void warm(const char* dir) {
     View v(App::Warmup,dir);
     DeckTelemetry d={};
-    d.transport=DECK_LINK_HSFZ;
+    d.transport=DECK_LINK_DIAG;
     for (unsigned i=0;i<=8;++i) {
         const unsigned t=1000+i*1000;
         d.updated_ms=t;
@@ -111,7 +111,7 @@ static void warm(const char* dir) {
     assert(P::asset(v,80)==59031 && P::asset(v,82)==59035);
     d.transport=DECK_LINK_MIXED; d.trans_c=sample(36,9100);
     v.update(d,9101);
-    assert(strcmp(P::label(v,0),"HSFZ + CDS")==0 && P::asset(v,51)==59003);
+    assert(strcmp(P::label(v,0),"Diag + CDS")==0 && P::asset(v,51)==59003);
     render(v,dir,"WarmupView-mixed");
     v.update(d,12600);
     assert(P::asset(v,51)==59005 && P::asset(v,80)==59030);
@@ -128,7 +128,7 @@ static void speed(View& v, DeckTelemetry& d, unsigned t, int kph) {
 static void sprint(const char* dir) {
     View v(App::Sprint,dir);
     DeckTelemetry d={};
-    d.transport=DECK_LINK_HSFZ;
+    d.transport=DECK_LINK_DIAG;
     v.update(d,10);
     assert(P::asset(v,51)==kSprintStatus);
     speed(v,d,100,0);
@@ -162,7 +162,7 @@ static void shift(const char* dir) {
     View v(App::Shift,dir);
     DeckTelemetry d={};
     d.rpm=sample(6000,1000); d.speed_kph=sample(0,1000);
-    d.updated_ms=1000; d.transport=DECK_LINK_HSFZ;
+    d.updated_ms=1000; d.transport=DECK_LINK_DIAG;
     v.update(d,1000);
     assert(strcmp(P::label(v,1),"Off")==0 && P::asset(v,51)==61610);
     assert(!v.input(Input::Options,1000) && P::menu(v));
