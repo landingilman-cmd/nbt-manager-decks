@@ -1,0 +1,24 @@
+--app
+chassis-view
+--compat
+nbt_6.5_armv7
+--bridge
+1.12
+--bridge-uses
+show,controller
+--bridge-optional
+status,car-data
+--bridge-cds
+driving.steeringWheel,driving.acceleration
+--property
+Menu|Chassis View
+--text
+Steering wheel angle and lateral acceleration when supplied by iDrive.
+--text
+Left-front and left-rear travel are available in the recorded track replay.
+--text
+Replay contains Revs Program at Stanford data (ODC-By 1.0): purl.stanford.edu/tt103jr6546
+--icon
+release/icons/chassis-view.png
+--name
+Chassis View

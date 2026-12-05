@@ -1,7 +1,8 @@
 # NBT Manager instrument apps
 
-Four native NBT Evo instruments for NBT Manager, version 1.0.1. Each has a
-separate executable, app ID, permission declaration and publisher review.
+Native NBT Evo instruments for NBT Manager. The four original decks are version
+1.0.1. Chassis View starts at version 0.1.0. Each
+app has its own executable, app ID and permission declaration.
 
 | App | What it shows | With Manager car data alone |
 | --- | --- | --- |
@@ -9,6 +10,7 @@ separate executable, app ID, permission declaration and publisher review.
 | Sprint Timer | Standstill acceleration timing, saved records and a speed trace | Requires fresh, continuous speed samples |
 | Warm-up View | Oil, coolant and transmission temperatures with trends | Oil temperature when supplied |
 | Shift View | Engine RPM, road speed and a selectable shift indicator | RPM and speed when supplied |
+| [Chassis View](chassis/README.md) | Steering angle, lateral g and a recorded suspension replay | Fresh steering angle and lateral acceleration when supplied |
 
 The display uses mph, psi and degrees Fahrenheit. The shift indicator starts off.
 The active-ethanol field in Drive View is unavailable. Missing or stale signals
@@ -37,8 +39,8 @@ make -C ../sdk toolchain
 python3 runtime/build.py --app DriveView
 ```
 
-The other target names are `SprintTimer`, `WarmupView` and `ShiftView`.
-Omit `--app` to build all four. The output is `build/<target>`.
+The other target names are `SprintTimer`, `WarmupView`, `ShiftView` and `ChassisView`.
+Omit `--app` to build all targets. The output is `build/<target>`.
 The Windows cross-build accepts explicit `--sdk` and `--toolchain` paths.
 Each app's publisher package description is in `release/<id>.args`.
 

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 105.6" width="320" height="132">
+  <defs>
+    <linearGradient id="f36-g-cut" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#171320" />
+      <stop offset=".38" stop-color="#25202e" />
+      <stop offset="1" stop-color="#39303f" />
+    </linearGradient>
+  </defs>
+  <g fill="#34283e" font-family="Aileron" font-weight="550" font-size="13" text-anchor="middle">
+    <text x="128" y="21">0</text>
+  </g>
+  <g fill="none" stroke-linecap="butt">
+    <path d="M32 27v13m48-12v12m96-12v12m48-13v13" stroke="#43344d" stroke-width="2" />
+    <path d="M56 31v9m48-9v9m48-9v9m48-9v9" stroke="#65556f" stroke-width="1.6" />
+    <path d="M44 35v5m24-5v5m24-5v5m24-5v5m24-5v5m24-5v5m24-5v5m24-5v5" stroke="#80718a" stroke-width="1.35" />
+    <path d="M128 26v14" stroke="#3a254c" stroke-width="2.25" />
+  </g>
+  <path d="M24 44h208l6 5v14l-6 5H24l-6-5V49z" fill="#fbf6ff" />
+  <path d="M24 42h208l6 5v15l-6 5H24l-6-5V47z" fill="#84778f" />
+  <path d="M25 44h206l5 4v13l-5 4H25l-5-4V48z" fill="url(#f36-g-cut)" />
+  <path d="M24 48h208" fill="none" stroke="#100e16" stroke-width="1.25" />
+  <path d="M24 60h208" fill="none" stroke="#56495e" stroke-width="1" />
+  <path d="M32 51v6m48-5v4m48-6v8m48-6v4m48-5v6" fill="none" stroke="#8b7995" stroke-width="1.2" />
+  <path d="M128 68l-3.25 5h6.5z" fill="#584364" />
+  <g fill="#34283e" font-family="Aileron" font-weight="600" font-size="13.5">
+    <text x="31" y="92" text-anchor="middle">+2 g</text>
+    <text x="225" y="92" text-anchor="middle">-2 g</text>
+  </g>
+</svg>

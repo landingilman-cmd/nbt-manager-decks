@@ -1,0 +1,5 @@
+# Track replay
+
+The optional 15-second replay contains information from the **2013 Monterey Motorsports Reunion, Revs Vehicle Dynamics Database**, Stanford Digital Repository, made available under the Open Data Commons Attribution License 1.0. The catalog credits John C. Kegelman, Lene K. Harbott, Jackie Liao and J. Christian Gerdes. [Recording and attribution](https://purl.stanford.edu/tt103jr6546) · [ODC-By 1.0](https://opendatacommons.org/licenses/by/1-0/)
+
+The vehicle is a 1963 Corvette Grand Sport at Laguna Seca, session 01, outing 01, on August 10, 2013. The 151 rows cover source times 1430.2 to 1445.2 seconds inclusive at 0.1-second intervals. The stored columns are handwheel angle in tenths of a degree, lateral acceleration in hundredths of a meter per second squared, and measured left-front and left-rear deflection in millimeters. The body illustration amplifies travel for visibility. The recording does not document the displacement zero or spring-compression sign. [Channel definitions](https://stacks.stanford.edu/file/druid:tt103jr6546/channels.txt)

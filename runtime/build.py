@@ -1,4 +1,4 @@
-"""Cross-build four native NBT Manager apps with the pinned SDK and QNX target.
+"""Cross-build native NBT Manager apps with the pinned SDK and QNX target.
 
 Run with Python 3.10+. Uses the release toolchain’s target.mk flags and the
 official SDK source library inventory without requiring MSYS or a QNX SDP.
@@ -15,7 +15,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK_REV = "89c062b4fea98e76d3aefef6b1cf338e5a767cff"
-PROGRAMS = ("DriveView", "SprintTimer", "WarmupView", "ShiftView")
+PROGRAMS = ("DriveView", "SprintTimer", "WarmupView", "ShiftView", "ChassisView")
 KH = {"EGL-Registry":"00de6df1cc738a7a9e138680273363cde5345123",
       "OpenGL-Registry":"6af574a14089ccfee87efe230ebcdd8742859813"}
 
@@ -105,9 +105,11 @@ class CrossBuild:
 
     def build(self, program):
         lib = self.sdk_library()
-        names = ["runtime/screen_texture.cpp", "views/view.cpp", "views/original/launch_timer.c",
+        texture = self.compile((ROOT / "runtime/screen_texture.cpp", self.obj / "runtime/screen_texture.cpp.o", []))
+        names = ["views/view.cpp", "views/original/launch_timer.c",
                  "telemetry/collector.cpp", "telemetry/decoder.c", "telemetry/store.c", "telemetry/cds.cpp"]
-        shared = self.build_jobs([(ROOT / n, self.obj / (n + ".o"), []) for n in names])
+        legacy = [] if program == "ChassisView" else self.build_jobs(
+            [(ROOT / n, self.obj / (n + ".o"), []) for n in names])
         # The distributed package contains a single executable. Carry the
         # distribution notices inside it as well as in the source checkout.
         licenses = [ROOT / "LICENSE", *sorted((ROOT / "licenses").glob("*"))]
@@ -119,14 +121,25 @@ class CrossBuild:
         notice_c = self.obj / "notices.c"
         notice_c.write_text("const unsigned char deck_license_notice[] = {" +
                             ",".join(map(str, notice)) + ",0};\n", encoding="ascii")
-        shared.append(self.compile((notice_c, self.obj / "notices.o", [])))
+        notice_object = self.compile((notice_c, self.obj / "notices.o", []))
         apps = {}
         for i, name in enumerate(PROGRAMS):
             if program and name != program:
                 continue
-            jobs = [(ROOT / "runtime/main.cpp", self.obj / name / "main.o", ["DECK_APPLICATION=" + str(i)]),
-                    (ROOT / "views/assets" / (name + ".cpp"), self.obj / name / "art.o", [])]
-            objects = self.build_jobs(jobs)
+            if name == "ChassisView":
+                sources = ("chassis/main.cpp", "chassis/screen.cpp", "chassis/cds.cpp", "chassis/art/bank.cpp")
+                objects = self.build_jobs([(ROOT / s, self.obj / (s + ".o"), []) for s in sources])
+                attribution = (ROOT / "chassis/RECORDING.md").read_bytes()
+                source = self.obj / "recording.c"
+                source.write_text("const unsigned char chassis_recording_notice[] = {" +
+                                  ",".join(map(str, attribution)) + ",0};\n", encoding="ascii")
+                objects.extend([self.compile((source, self.obj / "recording.o", [])), "-u", "chassis_recording_notice"])
+                shared = [texture, notice_object]
+            else:
+                jobs = [(ROOT / "runtime/main.cpp", self.obj / name / "main.o", ["DECK_APPLICATION=" + str(i)]),
+                        (ROOT / "views/assets" / (name + ".cpp"), self.obj / name / "art.o", [])]
+                objects = self.build_jobs(jobs)
+                shared = [texture, *legacy, notice_object]
             elf = self.out / name
             run([self.tool("ld.lld"), *self.flags["NBT_QNX_LDFLAGS"], "-Map", str(elf) + ".map",
                  "-o", elf, "-u", "deck_license_notice", *objects, *shared, lib,
@@ -150,7 +163,7 @@ def main():
     p.add_argument("--sdk", type=Path, default=Path(os.environ.get("NBT_SDK_DIR", ROOT.parent / "sdk")))
     p.add_argument("--toolchain", type=Path, help="Defaults to the SDK's toolchain 1.2.0")
     p.add_argument("--output", type=Path, default=ROOT / "build")
-    p.add_argument("--app", choices=PROGRAMS, help="Build one application (default: all four)")
+    p.add_argument("--app", choices=PROGRAMS, help="Build one application (default: all)")
     args = p.parse_args()
     tc = args.toolchain or args.sdk / "toolchain/nbt-toolchain-1.2.0"
     CrossBuild(args.sdk, tc, args.output).build(args.app)
