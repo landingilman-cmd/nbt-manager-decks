@@ -41,7 +41,9 @@ int deck_decode(DeckQueryId id, const unsigned char *reply, size_t size, double 
     p = reply + q->prefix_size;
     word = size - q->prefix_size >= 2 ? ((unsigned)p[0] << 8) | p[1] : 0;
     switch (id) {
-    case Q_SPEED: x=p[0]; lo=0; hi=255; break;
+    case Q_SPEED:
+        /* Target DME reports PID 0D as FF when speed is unavailable with the engine off. */
+        x=p[0]; lo=0; hi=254; break;
     case Q_RPM: x=word * .25; lo=0; hi=16383.75; break;
     case Q_AMBIENT: x=word / 256.; lo=40; hi=115; break;
     case Q_CHARGE: x=word / 128.; lo=20; hi=450; break;

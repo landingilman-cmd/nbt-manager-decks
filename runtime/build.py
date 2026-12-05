@@ -111,7 +111,11 @@ class CrossBuild:
         # The distributed package contains a single executable. Carry the
         # distribution notices inside it as well as in the source checkout.
         licenses = [ROOT / "LICENSE", *sorted((ROOT / "licenses").glob("*"))]
-        notice = "\n\n".join(p.read_text(encoding="utf-8-sig") for p in licenses).encode("utf-8")
+        id6apps_notice = b"ID6Apps diagnostic conversions\n" + (ROOT / "telemetry/LICENSE-ID6Apps").read_bytes()
+        notices = [p.read_bytes() for p in licenses]
+        notices.append(id6apps_notice)
+        notices.append((ROOT / "release/icons/ICON-LICENSE.md").read_bytes())
+        notice = b"\n\n".join(notices)
         notice_c = self.obj / "notices.c"
         notice_c.write_text("const unsigned char deck_license_notice[] = {" +
                             ",".join(map(str, notice)) + ",0};\n", encoding="ascii")
@@ -129,6 +133,8 @@ class CrossBuild:
                  "--dynamic-list=" + str(self.sdk / "qnx/exports.list"),
                  "-lscreen", "-lEGL", "-lGLESv2", "-lsocket", "-lm", *self.flags["NBT_QNX_LDLIBS"]])
             run([self.tool("llvm-strip"), "--strip-unneeded", elf])
+            if id6apps_notice not in elf.read_bytes():
+                raise SystemExit("Missing ID6Apps attribution or complete MIT notice: " + name)
             dynamic = run([self.tool("llvm-readelf"), "--dyn-syms", "--dynamic", "-l", elf], capture_output=True, text=True).stdout
             if "/usr/lib/ldqnx.so.2" not in dynamic or not re.search(r"GLOBAL\s+DEFAULT\s+\d+\s+kdMain\b", dynamic):
                 raise SystemExit("Missing QNX loader or exported kdMain: " + name)

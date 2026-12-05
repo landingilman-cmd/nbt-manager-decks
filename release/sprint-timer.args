@@ -20,3 +20,7 @@ Times acceleration from a standstill and displays a speed trace and saved record
 Timing requires continuous fresh speed. A gap or change of source interrupts a run.
 --text
 Optional diagnostics use the read-only control units listed in NBT Manager.
+--icon
+release/icons/sprint-timer.png
+--name
+Sprint Timer

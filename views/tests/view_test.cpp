@@ -1,6 +1,7 @@
 // Exercise the exact view, compressed artwork, input handling and on-disk state
 // linked in the corresponding native package. All sensor samples are test fixtures.
 #include "../view.hpp"
+#include "../../telemetry/internal.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -125,6 +126,16 @@ static void speed(View& v, DeckTelemetry& d, unsigned t, int kph) {
     v.update(d,t);
 }
 
+static DeckTelemetry diagnosticSpeed(DeckStore& store, unsigned t, unsigned char raw) {
+    const unsigned char reply[] = {0x41, 0x0d, raw};
+    double value = 0;
+    const int valid = deck_decode(Q_SPEED, reply, sizeof reply, &value);
+    deck_store_set(&store, DECK_LINK_DIAG, CH_SPEED, value, valid, t, 0);
+    DeckTelemetry frame;
+    assert(deck_store_drain(&store, &frame, 1) == 1);
+    return frame;
+}
+
 static void sprint(const char* dir) {
     View v(App::Sprint,dir);
     DeckTelemetry d={};
@@ -138,10 +149,18 @@ static void sprint(const char* dir) {
     assert(P::asset(v,51)==kSprintStatus+7 && P::timer(v).state==LT_IDLE);
     speed(v,d,900,24);
     assert(P::timer(v).state==LT_IDLE);
-    speed(v,d,1000,0); speed(v,d,1100,10);
+    DeckStore store = {};
+    v.update(diagnosticSpeed(store, 1000, 0), 1000);
+    v.update(diagnosticSpeed(store, 1100, 10), 1100);
     assert(P::timer(v).state==LT_RUNNING);
-    speed(v,d,1150,-1);
+    DeckTelemetry unavailable = diagnosticSpeed(store, 1150, 0xff);
+    assert(!unavailable.speed_kph.valid);
+    v.update(unavailable, 1150);
     assert(P::timer(v).state==LT_ABORTED && P::asset(v,51)==kSprintStatus);
+    DeckTelemetry recovered = diagnosticSpeed(store, 1175, 0xfe);
+    assert(recovered.speed_kph.valid && recovered.speed_kph.value == 254);
+    v.update(recovered, 1175);
+    assert(P::timer(v).state==LT_ABORTED && P::last(v)==0);
     speed(v,d,1200,0); speed(v,d,1300,8);
     assert(P::timer(v).state==LT_RUNNING);
     d.discontinuity=1; speed(v,d,1400,18);

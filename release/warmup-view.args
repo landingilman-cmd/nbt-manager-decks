@@ -20,3 +20,7 @@ Shows oil, coolant and transmission temperatures and their warm-up trends.
 Manager can supply oil temperature. Coolant and transmission readings require the Manager diagnostic channel.
 --text
 Optional diagnostics use the read-only control units listed in NBT Manager.
+--icon
+release/icons/warmup-view.png
+--name
+Warm-up View

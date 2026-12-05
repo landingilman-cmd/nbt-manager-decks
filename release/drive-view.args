@@ -20,3 +20,7 @@ Shows road speed, engine RPM, oil temperature and calculated gauge boost.
 Boost requires both pressures from the Manager diagnostic channel. Active ethanol is unavailable.
 --text
 Optional diagnostics use the read-only control units listed in NBT Manager.
+--icon
+release/icons/drive-view.png
+--name
+Drive View

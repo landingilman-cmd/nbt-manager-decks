@@ -1,6 +1,6 @@
 # NBT Manager instrument apps
 
-Four native NBT Evo instruments for NBT Manager, version 1.0.0. Each has a
+Four native NBT Evo instruments for NBT Manager, version 1.0.1. Each has a
 separate executable, app ID, permission declaration and publisher review.
 
 | App | What it shows | With Manager car data alone |
@@ -40,7 +40,7 @@ python3 runtime/build.py --app DriveView
 The other target names are `SprintTimer`, `WarmupView` and `ShiftView`.
 Omit `--app` to build all four. The output is `build/<target>`.
 The Windows cross-build accepts explicit `--sdk` and `--toolchain` paths.
-Each app's publisher package description is in `apps/<id>/release/package.args`.
+Each app's publisher package description is in `release/<id>.args`.
 
 Run the host view tests with `python3 views/tests/run.py --out build/test`.
 They exercise the real embedded artwork, controller actions and missing signals.
