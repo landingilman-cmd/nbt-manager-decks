@@ -1,4 +1,4 @@
-"""Build and exercise collector shutdown on a host with the pinned SDK headers."""
+"""Build and exercise collector shutdown on a host with the pinned SDK completion implementation."""
 import argparse
 import os
 from pathlib import Path
@@ -22,7 +22,7 @@ def main():
         exe = out / "shutdown-test"
         subprocess.run(["c++", "-std=c++11", "-O2", "-Wall", "-Wextra", "-pthread",
                         "-I" + str(args.sdk / "include"), ROOT / "telemetry/tests/shutdown_test.cpp",
-                        *objects, "-o", exe], check=True)
+                        args.sdk / "src/completion.cpp", *objects, "-o", exe], check=True)
         subprocess.run([exe], check=True, timeout=10)
 
 

@@ -29,7 +29,7 @@ vehicle signals still need verification.
 
 ## Build and inspect
 
-Use Python 3.10 or later and the [NBTFoundry SDK at the pinned commit](https://github.com/NBTFoundry/sdk/tree/070dd3cdfe8c435439227e8bae32e12169df1ee4).
+Use Python 3.10 or later and the [NBTFoundry SDK at the pinned commit](https://github.com/NBTFoundry/sdk/tree/1220a3807eb0fa82c53528d4518ddf87828a5c02).
 With a recursive SDK checkout in `../sdk`, run:
 
 ```sh

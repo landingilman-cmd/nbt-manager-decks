@@ -14,7 +14,7 @@ import shlex
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK_REV = "070dd3cdfe8c435439227e8bae32e12169df1ee4"
+SDK_REV = "1220a3807eb0fa82c53528d4518ddf87828a5c02"
 PROGRAMS = ("DriveView", "SprintTimer", "WarmupView", "ShiftView")
 KH = {"EGL-Registry":"00de6df1cc738a7a9e138680273363cde5345123",
       "OpenGL-Registry":"6af574a14089ccfee87efe230ebcdd8742859813"}

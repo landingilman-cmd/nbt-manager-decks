@@ -1,8 +1,8 @@
 /* Fixed diagnostic reads run on a worker through NBT Manager's optional channel. */
 #include "internal.h"
 #include "nbt/app/diag.hpp"
+#include "nbt/app/completion.hpp"
 #include "nbt/app/log.hpp"
-#include <errno.h>
 #include <new>
 #include <poll.h>
 #include <pthread.h>
@@ -15,9 +15,9 @@ struct DeckCollector {
     nbt::app::Diag diag;
     pthread_t worker;
     pthread_mutex_t mutex;
-    pthread_cond_t done_cond;
+    nbt::app::Completion finished;
     DeckStore store;
-    int stopping, has_worker, done;
+    int stopping, has_worker;
 };
 static uint64_t monotonic_ms(void) {
     struct timespec t;
@@ -126,10 +126,7 @@ static void *collect(void *arg) {
         observation(c, &state, id, value, valid, now);
         state.next[id] = now + delay_for(c->profile, id, valid);
     }
-    pthread_mutex_lock(&c->mutex);
-    c->done = 1;
-    pthread_cond_signal(&c->done_cond);
-    pthread_mutex_unlock(&c->mutex);
+    c->finished.complete();
     return NULL;
 }
 DeckCollector *deck_telemetry_start(DeckProfile profile) {
@@ -137,21 +134,12 @@ DeckCollector *deck_telemetry_start(DeckProfile profile) {
     if ((unsigned)profile>DECK_SHIFT) return NULL;
     c = new (std::nothrow) DeckCollector;
     if (!c) return NULL;
+    if (!c->finished.valid()) { delete c; return NULL; }
     c->profile=profile;
     memset(&c->store, 0, sizeof c->store);
     c->stopping = 0;
     c->has_worker = 0;
-    c->done = 0;
     if (pthread_mutex_init(&c->mutex,NULL)!=0) { delete c; return NULL; }
-    pthread_condattr_t attr;
-    if (pthread_condattr_init(&attr)!=0) { pthread_mutex_destroy(&c->mutex); delete c; return NULL; }
-    int cond_error = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-    if (!cond_error) cond_error = pthread_cond_init(&c->done_cond, &attr);
-    pthread_condattr_destroy(&attr);
-    if (cond_error) {
-        nbt::app::log_info("diagnostics monotonic condition init failed: %d", cond_error);
-        pthread_mutex_destroy(&c->mutex); delete c; return NULL;
-    }
     if (c->diag.init()) {
         c->has_worker=pthread_create(&c->worker,NULL,collect,c)==0;
     }
@@ -180,30 +168,12 @@ int deck_telemetry_stop(DeckCollector *c) {
     pthread_mutex_unlock(&c->mutex);
     c->diag.cancel();
     if (has_worker) {
-        struct timespec until;
-        if (clock_gettime(CLOCK_MONOTONIC, &until) != 0) {
-            nbt::app::log_info("diagnostics stop clock failed; exiting");
-            return 0;
-        }
-        until.tv_sec += 1;
-        until.tv_nsec += 200000000L;
-        if (until.tv_nsec >= 1000000000L) {
-            until.tv_sec += 1;
-            until.tv_nsec -= 1000000000L;
-        }
-        pthread_mutex_lock(&c->mutex);
-        while (!c->done) {
-            if (pthread_cond_timedwait(&c->done_cond, &c->mutex, &until) != 0) break;
-        }
-        const int finished = c->done;
-        pthread_mutex_unlock(&c->mutex);
-        if (!finished) {
-            nbt::app::log_info("diagnostics worker timed out stopping; exiting");
+        if (c->finished.wait(1200) != nbt::app::Completion::kCompleted) {
+            nbt::app::log_info("diagnostics worker could not finish stopping; exiting");
             return 0;
         }
         pthread_join(c->worker, NULL);
     }
-    pthread_cond_destroy(&c->done_cond);
     pthread_mutex_destroy(&c->mutex);
     delete c;
     return 1;
