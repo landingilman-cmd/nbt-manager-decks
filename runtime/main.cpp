@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -92,6 +93,7 @@ void host_events(nbt::app::VideoEgl& video, Session& session) {
 int check(Lifecycle& bridge, uint32_t* frame) {
     // Package health checks exercise the original artwork and empty-data view, with
     // no sockets, visible window, app settings or record files opened.
+    nbt::app::log_stage("check");
     View view(app, "");
     DeckTelemetry empty = {};
     view.update(empty, nbt::app::monotonic_ms());
@@ -110,6 +112,7 @@ int display(Lifecycle& bridge, uint32_t* frame) {
         return 1;
     }
 #endif
+    nbt::app::log_stage("video.init");
     nbt::app::VideoEgl video;
     nbt::app::VideoConfig config = {title, View::Width, View::Height};
     if (!video.init(bridge.surface_id(), &config)) return 1;
@@ -123,6 +126,7 @@ int display(Lifecycle& bridge, uint32_t* frame) {
     texture.present(video.window_width(), video.window_height());
     video.swap();
     if (!bridge.send_ready()) return 1;
+    nbt::app::log_stage("running");
 
     DeckCollector* collector = deck_telemetry_start(profile);
     DeckCarData car_data(profile);
@@ -167,7 +171,14 @@ int display(Lifecycle& bridge, uint32_t* frame) {
         bridge.tick(now, title, 0);
         usleep(10000);
     }
-    if (collector) deck_telemetry_stop(collector);
+    nbt::app::log_stage("closing");
+    (void)bridge.send_ready();
+    if (collector && !deck_telemetry_stop(collector)) {
+        video.shutdown();
+        bridge.close_fds();
+        fflush(NULL);
+        _exit(0);
+    }
     return 0;
 }
 } // namespace

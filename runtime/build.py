@@ -14,7 +14,7 @@ import shlex
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK_REV = "89c062b4fea98e76d3aefef6b1cf338e5a767cff"
+SDK_REV = "070dd3cdfe8c435439227e8bae32e12169df1ee4"
 PROGRAMS = ("DriveView", "SprintTimer", "WarmupView", "ShiftView")
 KH = {"EGL-Registry":"00de6df1cc738a7a9e138680273363cde5345123",
       "OpenGL-Registry":"6af574a14089ccfee87efe230ebcdd8742859813"}
@@ -64,8 +64,8 @@ class CrossBuild:
         self.qnx = self.tc / "armv7a-nbt" / "qnx"
         self.flags = flags(self.qnx)
         version_file = (self.tc / "VERSION").read_text().splitlines()
-        if version_file[0] != "nbt-toolchain 1.2.0" or git_revision(self.sdk) != SDK_REV:
-            raise SystemExit("Requires the pinned NBT SDK and the NBT toolchain 1.2.0.")
+        if version_file[0] != "nbt-toolchain 1.3.0" or git_revision(self.sdk) != SDK_REV:
+            raise SystemExit("Requires the pinned NBT SDK and the NBT toolchain 1.3.0.")
         for repo, rev in KH.items():
             if git_revision(self.sdk / "third_party" / repo) != rev:
                 raise SystemExit("Initialize pinned Khronos submodules in the SDK checkout.")
@@ -141,18 +141,18 @@ class CrossBuild:
             apps[name] = {"sha256": sha(elf), "size": elf.stat().st_size,
                           "needed": re.findall(r"Shared library: \[(.*?)\]", dynamic)}
         (self.out / "native-build.json").write_text(json.dumps({
-            "sdk_revision":SDK_REV, "toolchain": "1.2.0", "programs":apps
+            "sdk_revision":SDK_REV, "toolchain": "1.3.0", "programs":apps
         }, indent=2) + "\n", encoding="utf-8")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--sdk", type=Path, default=Path(os.environ.get("NBT_SDK_DIR", ROOT.parent / "sdk")))
-    p.add_argument("--toolchain", type=Path, help="Defaults to the SDK's toolchain 1.2.0")
+    p.add_argument("--toolchain", type=Path, help="Defaults to the SDK's toolchain 1.3.0")
     p.add_argument("--output", type=Path, default=ROOT / "build")
     p.add_argument("--app", choices=PROGRAMS, help="Build one application (default: all four)")
     args = p.parse_args()
-    tc = args.toolchain or args.sdk / "toolchain/nbt-toolchain-1.2.0"
+    tc = args.toolchain or args.sdk / "toolchain/nbt-toolchain-1.3.0"
     CrossBuild(args.sdk, tc, args.output).build(args.app)
 
 
