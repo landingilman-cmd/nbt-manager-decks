@@ -1,6 +1,9 @@
 /* Fixed diagnostic reads run on a worker through NBT Manager's optional channel. */
 #include "internal.h"
 #include "nbt/app/diag.hpp"
+#include "nbt/app/log.hpp"
+#include <errno.h>
+#include <new>
 #include <poll.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -9,10 +12,12 @@
 
 struct DeckCollector {
     DeckProfile profile;
+    nbt::app::Diag diag;
     pthread_t worker;
     pthread_mutex_t mutex;
+    pthread_cond_t done_cond;
     DeckStore store;
-    int stopping, has_worker;
+    int stopping, has_worker, done;
 };
 static uint64_t monotonic_ms(void) {
     struct timespec t;
@@ -89,8 +94,6 @@ static unsigned delay_for(DeckProfile profile,DeckQueryId q,int valid) {
 }
 static void *collect(void *arg) {
     DeckCollector *c=(DeckCollector *)arg;
-    nbt::app::Diag diag;
-    if (!diag.init()) return NULL;
     PollState state = {};
     while (!stopping(c)) {
         uint64_t now = monotonic_ms();
@@ -107,10 +110,10 @@ static void *collect(void *arg) {
         unsigned char answer[64];
         size_t size = 0;
         double value = 0;
-        auto status = diag.request(query.ecu, query.request, query.request_size,
-                                   answer, sizeof answer, &size, 250);
+        auto status = c->diag.request(query.ecu, query.request, query.request_size,
+                                      answer, sizeof answer, &size, 250);
         now = monotonic_ms();
-        if (stopping(c)) break;
+        if (stopping(c) || status == nbt::app::Diag::kCancelled) break;
         if (status == nbt::app::Diag::kNoChannel || status == nbt::app::Diag::kNoRoute) {
             link_state(c, 0, now);
             state.ambient.valid = state.charge.valid = state.coolant.valid = 0;
@@ -123,16 +126,27 @@ static void *collect(void *arg) {
         observation(c, &state, id, value, valid, now);
         state.next[id] = now + delay_for(c->profile, id, valid);
     }
+    pthread_mutex_lock(&c->mutex);
+    c->done = 1;
+    pthread_cond_signal(&c->done_cond);
+    pthread_mutex_unlock(&c->mutex);
     return NULL;
 }
 DeckCollector *deck_telemetry_start(DeckProfile profile) {
     DeckCollector *c;
     if ((unsigned)profile>DECK_SHIFT) return NULL;
-    c=(DeckCollector *)calloc(1,sizeof *c);
+    c = new (std::nothrow) DeckCollector;
     if (!c) return NULL;
     c->profile=profile;
-    if (pthread_mutex_init(&c->mutex,NULL)!=0) { free(c); return NULL; }
-    c->has_worker=pthread_create(&c->worker,NULL,collect,c)==0;
+    memset(&c->store, 0, sizeof c->store);
+    c->stopping = 0;
+    c->has_worker = 0;
+    c->done = 0;
+    if (pthread_mutex_init(&c->mutex,NULL)!=0) { delete c; return NULL; }
+    if (pthread_cond_init(&c->done_cond,NULL)!=0) { pthread_mutex_destroy(&c->mutex); delete c; return NULL; }
+    if (c->diag.init()) {
+        c->has_worker=pthread_create(&c->worker,NULL,collect,c)==0;
+    }
     return c;
 }
 void deck_telemetry_snapshot(DeckCollector *c,DeckTelemetry *out) {
@@ -150,12 +164,38 @@ size_t deck_telemetry_drain(DeckCollector *c,DeckTelemetry *out,size_t capacity)
     pthread_mutex_unlock(&c->mutex);
     return n;
 }
-void deck_telemetry_stop(DeckCollector *c) {
-    if (!c) return;
+int deck_telemetry_stop(DeckCollector *c) {
+    if (!c) return 1;
     pthread_mutex_lock(&c->mutex);
     c->stopping=1;
+    const int has_worker = c->has_worker;
     pthread_mutex_unlock(&c->mutex);
-    if (c->has_worker) pthread_join(c->worker,NULL);
+    c->diag.cancel();
+    if (has_worker) {
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_sec += 1;
+        until.tv_nsec += 200000000L;
+        if (until.tv_nsec >= 1000000000L) {
+            until.tv_sec += 1;
+            until.tv_nsec -= 1000000000L;
+        }
+        pthread_mutex_lock(&c->mutex);
+        while (!c->done) {
+            if (pthread_cond_timedwait(&c->done_cond, &c->mutex, &until) == ETIMEDOUT) {
+                break;
+            }
+        }
+        const int finished = c->done;
+        pthread_mutex_unlock(&c->mutex);
+        if (!finished) {
+            nbt::app::log_info("diagnostics worker timed out stopping; exiting");
+            return 0;
+        }
+        pthread_join(c->worker, NULL);
+    }
+    pthread_cond_destroy(&c->done_cond);
     pthread_mutex_destroy(&c->mutex);
-    free(c);
+    delete c;
+    return 1;
 }
