@@ -26,7 +26,7 @@ int deck_reading_fresh(const DeckReading *r, uint64_t now_ms, unsigned max_age_m
 DeckCollector *deck_telemetry_start(DeckProfile profile);
 void deck_telemetry_snapshot(DeckCollector *collector, DeckTelemetry *out);
 size_t deck_telemetry_drain(DeckCollector *collector, DeckTelemetry *out, size_t capacity);
-void deck_telemetry_stop(DeckCollector *collector);
+int deck_telemetry_stop(DeckCollector *collector);
 #ifdef __cplusplus
 }
 #endif

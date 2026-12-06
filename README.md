@@ -29,7 +29,7 @@ vehicle signals still need verification.
 
 ## Build and inspect
 
-Use Python 3.10 or later and the [NBTFoundry SDK at the pinned commit](https://github.com/NBTFoundry/sdk/tree/89c062b4fea98e76d3aefef6b1cf338e5a767cff).
+Use Python 3.10 or later and the [NBTFoundry SDK at the pinned commit](https://github.com/NBTFoundry/sdk/tree/1220a3807eb0fa82c53528d4518ddf87828a5c02).
 With a recursive SDK checkout in `../sdk`, run:
 
 ```sh
@@ -44,6 +44,7 @@ Each app's publisher package description is in `release/<id>.args`.
 
 Run the host view tests with `python3 views/tests/run.py --out build/test`.
 They exercise the real embedded artwork, controller actions and missing signals.
+Run the diagnostic collector shutdown tests with `python3 telemetry/tests/run.py --sdk ../sdk`.
 The artwork source XML and PNG archives are under `artwork/`; to regenerate
 the checked-in sprite banks, run `python3 views/generate_art.py` with Pillow 13.0.0.
 

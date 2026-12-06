@@ -1,0 +1,50 @@
+// Exercise collector policy using the SDK completion implementation.
+#include <cassert>
+#include <cstdio>
+#include <pthread.h>
+#include <time.h>
+#include "../collector.cpp"
+
+static bool cancelled;
+namespace nbt { namespace app {
+Diag::Diag() {}
+Diag::~Diag() {}
+bool Diag::init() { return false; }
+void Diag::cancel() { cancelled = true; }
+Diag::Status Diag::request(uint8_t, const uint8_t*, size_t, uint8_t*, size_t, size_t*, unsigned) { return kNoChannel; }
+void log_info(const char*, ...) {}
+} }
+
+static void *finish_worker(void *arg) {
+    DeckCollector *c = static_cast<DeckCollector *>(arg);
+    while (!stopping(c)) poll(NULL, 0, 1);
+    c->finished.complete();
+    return NULL;
+}
+int main() {
+    assert(deck_telemetry_stop(NULL) == 1);
+    DeckCollector *c = deck_telemetry_start(DECK_DRIVE);
+    assert(c && deck_telemetry_stop(c) == 1 && cancelled);
+
+    c = deck_telemetry_start(DECK_DRIVE);
+    assert(c && pthread_create(&c->worker, NULL, finish_worker, c) == 0);
+    c->has_worker = 1;
+    cancelled = false;
+    assert(deck_telemetry_stop(c) == 1 && cancelled);
+
+    c = deck_telemetry_start(DECK_DRIVE);
+    assert(c);
+    c->has_worker = 1; // No worker: simulate failure to acknowledge shutdown.
+    timespec before, after;
+    clock_gettime(CLOCK_MONOTONIC, &before);
+    cancelled = false;
+    assert(deck_telemetry_stop(c) == 0 && cancelled);
+    clock_gettime(CLOCK_MONOTONIC, &after);
+    double elapsed = after.tv_sec - before.tv_sec + (after.tv_nsec - before.tv_nsec) / 1e9;
+    assert(elapsed >= 1.0 && elapsed < 2.8);
+    DeckTelemetry snapshot;
+    deck_telemetry_snapshot(c, &snapshot); // Timeout must retain shared state.
+    c->has_worker = 0;
+    assert(deck_telemetry_stop(c) == 1);
+    std::puts("collector shutdown: cancellation, join and retained timeout state passed");
+}
