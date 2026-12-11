@@ -41,11 +41,9 @@ static void enqueue(DeckStore *s,uint64_t now,int gap_source) {
     frame=&s->ring[(s->head+s->count)%DECK_RING];
     ++s->count;
     deck_store_snapshot(s,now,frame);
-    if (frame->speed_kph.valid) {
-        int source=frame->speed_kph.source;
-        frame->discontinuity=(s->last_speed_source && s->last_speed_source!=source) || source==gap_source;
-        s->last_speed_source=source;
-    }
+    /* The view also sees time-based source fallbacks between queued events.
+     * Only that consumer can identify the actual handoff exactly once. */
+    frame->discontinuity = gap_source && frame->speed_kph.source == gap_source;
 }
 void deck_store_set(DeckStore *s,int source,DeckChannel ch,double value,int valid,uint64_t now,int gap) {
     DeckReading *r;

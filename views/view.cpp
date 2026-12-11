@@ -691,7 +691,7 @@ void View::drawOverviewExtras(uint32_t* out) const {
             const char* source = live ? sourceName(last_.speed_kph.source) : "";
             char caption[66];
             snprintf(caption, sizeof caption, "Estimated  |  %s",
-                     *source ? source : "Speed unavailable");
+                     *source ? source : "No speed");
             line(out, 330, 104, 310, 33, caption, 0);
             line(out, 973, 29, 232, 43, "Turn for run review >", 0);
             break;

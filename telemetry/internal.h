@@ -24,7 +24,7 @@ typedef struct DeckStore {
     DeckReading hsfz[CH_COUNT], cds[CH_COUNT];
     DeckTelemetry ring[DECK_RING];
     unsigned head, count;
-    int online, last_speed_source, overflow;
+    int online, overflow;
     uint64_t updated;
 } DeckStore;
 void deck_store_set(DeckStore *s, int source, DeckChannel ch, double value, int valid, uint64_t now, int gap);

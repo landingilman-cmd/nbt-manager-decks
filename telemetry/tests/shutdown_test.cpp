@@ -36,6 +36,13 @@ int main() {
     assert(read[0].rpm.source == DECK_LINK_DIAG && read[1].rpm.source == DECK_LINK_DIAG);
     assert(deck_telemetry_read(c, read, 3) == 1);
     assert(read[0].rpm.source == DECK_LINK_CDS && read[0].rpm.sampled_ms == now - 150);
+    deck_store_set(&c->store, DECK_LINK_DIAG, CH_SPEED, 30, 1, now - 800, 0);
+    deck_store_set(&c->store, DECK_LINK_CDS, CH_SPEED, 0, 1, now - 150, 0);
+    assert(deck_telemetry_read(c, read, 3) == 3 && read[2].speed_kph.source == DECK_LINK_CDS);
+    deck_store_set(&c->store, DECK_LINK_CDS, CH_SPEED, 7, 1, now, 0);
+    assert(deck_telemetry_read(c, read, 3) == 2 && !read[0].discontinuity);
+    deck_store_set(&c->store, DECK_LINK_CDS, CH_SPEED, 10, 1, now + 1, 1);
+    assert(deck_telemetry_read(c, read, 1) == 1 && read[0].discontinuity);
     assert(deck_telemetry_stop(c) == 1);
 
     c = deck_telemetry_start(DECK_DRIVE);
