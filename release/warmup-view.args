@@ -21,7 +21,7 @@ Manager can supply oil temperature. Coolant and transmission readings require th
 --text
 Optional diagnostics use the read-only control units listed in NBT Manager.
 --text
-Turn the controller for two-minute temperature histories on a shared scale.
+Turn for two-minute histories and each fluid's first, current and peak temperatures for the session.
 --icon
 release/icons/warmup-view.png
 --name

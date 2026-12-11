@@ -17,7 +17,7 @@ Menu|Sprint Timer
 --text
 Estimates 0-60 mph from standstill for closed-course use. Keeps saved records.
 --text
-Turn for the 0-30 split, last speed trace, and sampling gap. Timing requires continuous speed.
+Reopen the latest speed trace with 0-30 and 30-60 splits, estimated crossings and the longest sample gap.
 --text
 Optional diagnostics use the read-only control units listed in NBT Manager.
 --icon

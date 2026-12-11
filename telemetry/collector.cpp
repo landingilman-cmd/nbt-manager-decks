@@ -152,11 +152,12 @@ void deck_telemetry_snapshot(DeckCollector *c,DeckTelemetry *out) {
     deck_store_snapshot(&c->store,monotonic_ms(),out);
     pthread_mutex_unlock(&c->mutex);
 }
-size_t deck_telemetry_drain(DeckCollector *c,DeckTelemetry *out,size_t capacity) {
+size_t deck_telemetry_read(DeckCollector *c,DeckTelemetry *out,size_t capacity) {
     size_t n;
-    if (!c || !out) return 0;
+    if (!c || !out || !capacity) return 0;
     pthread_mutex_lock(&c->mutex);
     n=deck_store_drain(&c->store,out,capacity);
+    if (n < capacity) deck_store_snapshot(&c->store, monotonic_ms(), &out[n++]);
     pthread_mutex_unlock(&c->mutex);
     return n;
 }

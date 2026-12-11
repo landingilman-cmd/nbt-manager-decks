@@ -29,7 +29,7 @@ typedef struct {
     int last_kph;
     uint64_t last_zero_ms;  /* newest sample at 0 km/h */
     uint64_t start_ms;      /* estimated launch instant */
-    uint64_t change_ms;     /* newest sample whose speed differed from the one before */
+    uint64_t change_ms;     /* latest observation of change_kph, including repeated speeds */
     int change_kph;
     uint64_t first_ms;      /* first non-zero speed of the run */
     int first_kph;

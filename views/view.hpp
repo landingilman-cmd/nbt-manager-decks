@@ -2,7 +2,7 @@
 #define ORIGINAL_NBT_MANAGER_VIEW_HPP
 
 #include "../telemetry/telemetry.h"
-#include "original/launch_records.h"
+#include "sprint_review.hpp"
 #include "original/shift_view_state.h"
 #include "original/sprint_timer_state.h"
 #include "original/thermal_trend.h"
@@ -33,7 +33,19 @@ private:
     unsigned images_[ModelCount];
     char labels_[4][96], path_[384];
     ShiftViewState shift_;
+    enum class ShiftMenu { Targets, Custom, Reset };
+    ShiftMenu shift_menu_ = ShiftMenu::Targets;
+    unsigned edit_rpm_ = 0;
+    bool confirm_reset_ = false;
     ThermalTrend trends_[3];
+    // Each fluid can switch between vehicle feeds during a session. Keep their
+    // observations separate so a change of sensor cannot create a temperature rise.
+    struct ThermalCapture {
+        uint64_t sampled;
+        double first_c, peak_c;
+    };
+    ThermalCapture thermal_capture_[3][DECK_LINK_MIXED + 1] = {};
+    unsigned thermal_source_[3] = {};
     launch_timer timer_;
     LaunchRecords records_;
     SprintTrace trace_;
@@ -50,38 +62,25 @@ private:
             bool joins_previous;
         };
         Bucket buckets[Capacity];
-        uint64_t newest, cutoff;
+        uint64_t newest;
         int source;
         bool valid;
         History();
-        void reset(uint64_t through);
         void observe(const DeckReading& reading, uint64_t now, unsigned age, unsigned interval);
         const Bucket* at(uint64_t time, unsigned interval) const;
     };
-    struct RunTrace {
-        enum { Interval = 250, Capacity = (LT_TIMEOUT_MS + 1000) / Interval + 1 };
-        struct Sample {
-            unsigned milliseconds;
-            int kph;
-        };
-        Sample samples[Capacity];
-        uint64_t zero;
-        unsigned duration;
-        void start(uint64_t standstill);
-        void record(uint64_t time, int kph);
-    };
-    struct RunReview {
-        RunTrace trace;
-        unsigned split, elapsed, gap;
-        int peak, source;
-        bool best, saved;
-    };
+    using RunTrace = SprintRunTrace;
+    using RunReview = SprintRunReview;
     History history_[3];
     RunTrace run_trace_;
     RunReview review_;
     unsigned sprint_gap_;
-    bool details_, boost_peak_valid_;
-    double boost_peak_;
+    enum class Page { Overview, Detail, Summary };
+    Page page_ = Page::Overview;
+    bool confirm_peak_reset_;
+    // Capture the associated readings when the boost observation is first received.
+    // The individual timestamps are kept so the screen can expose missing context.
+    struct BoostPeak { DeckReading boost, rpm, speed, oil; } peak_;
     uint64_t reset_through_;
 
     void updateDetails();
@@ -89,12 +88,17 @@ private:
     void drawOverviewExtras(uint32_t* out) const;
     void drawHistory(uint32_t* out, const History& series, unsigned interval,
                      int x, int y, int width, int height, double lo, double hi,
-                     double multiplier, double offset, uint32_t color) const;
+                     double multiplier, double offset, uint32_t color, const char* unit = "") const;
 
     void drive();
+    void drawBoostPeak(uint32_t* out) const;
     void warmup();
+    void thermalLimits(int& low_f, int& high_f) const;
+    void drawThermalSummary(uint32_t* out) const;
     void sprint();
     void shift();
+    void shiftInput(Input action, uint64_t now_ms);
+    void applyShiftTarget(unsigned setting);
     void clearRun();
     void acceptSpeed(uint64_t sampled, int kph);
     void drawOptions(uint32_t* out) const;

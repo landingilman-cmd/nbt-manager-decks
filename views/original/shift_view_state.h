@@ -20,22 +20,35 @@ inline bool shiftViewFrame(const drive_frame& frame, size_t length,
 
 class ShiftViewState {
 public:
-    enum { TargetCount = 6, ApproachRpm = 1200, TargetReached = 8 };
+    // Indices 0..5 are the original preference file's off and preset values.
+    // Additional indices encode a custom value in the same one-byte field.
+    enum { TargetCount = 6, CustomRow = TargetCount, ResetRow = CustomRow + 1,
+           MinCustomRpm = 1000, MaxCustomRpm = 8000, StepRpm = 50,
+           SettingCount = TargetCount + (MaxCustomRpm - MinCustomRpm) / StepRpm + 1,
+           ApproachRpm = 1200, TargetReached = 8 };
 
     ShiftViewState() { reset(0); }
 
     static unsigned target(unsigned option) {
         static const unsigned values[TargetCount] = {0, 5800, 6000, 6250, 6500, 6700};
-        return option < TargetCount ? values[option] : 0;
+        if (option < TargetCount) return values[option];
+        return option < SettingCount ? MinCustomRpm + (option - TargetCount) * StepRpm : 0;
+    }
+
+    static unsigned customSetting(unsigned rpm) {
+        return TargetCount + (rpm - MinCustomRpm) / StepRpm;
     }
 
     static unsigned stage(int rpm, unsigned option) {
         const int threshold = static_cast<int>(target(option));
         if (!threshold || rpm < 0 || rpm > ShiftViewMaxRpm) return 0;
         const int remaining = threshold - rpm;
-        if (remaining > ApproachRpm) return 0;
+        // At a low custom point the approach lights cover the top quarter.
+        // All five factory presets keep the original 1200-RPM lead.
+        const int lead = threshold / 4 < ApproachRpm ? threshold / 4 : ApproachRpm;
+        if (remaining > lead) return 0;
         if (remaining <= 0) return TargetReached;
-        return 1 + (ApproachRpm - remaining) * (TargetReached - 1) / ApproachRpm;
+        return 1 + (lead - remaining) * (TargetReached - 1) / lead;
     }
 
     void reset(uint64_t now) {

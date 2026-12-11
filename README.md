@@ -5,21 +5,35 @@ separate executable, app ID, permission declaration and publisher review.
 
 | App | What it shows | With Manager car data alone |
 | --- | --- | --- |
-| Drive View | Road speed, RPM, oil temperature, live and peak boost, and 30-second boost and RPM traces | Speed, RPM and oil temperature when supplied |
-| Sprint Timer | Estimated 0–60 mph timing, saved records, and a latest-run review with the 0–30 split, speed trace and longest sample gap | Requires fresh, continuous speed samples |
-| Warm-up View | Oil, coolant and transmission temperatures, short trends and two-minute histories on a shared scale | Oil temperature when supplied |
-| Shift View | Engine RPM, road speed, shift lights and a 30-second RPM trace with the selected shift point | RPM and speed when supplied |
+| Drive View | Live instruments, 30-second boost and RPM traces, and a peak boost snapshot with RPM, road speed and oil temperature | Speed, RPM and oil temperature when supplied |
+| Sprint Timer | Estimated 0–60 mph, 0–30 and 30–60 splits, saved records, and a speed trace with crossing markers and the longest sample gap | Requires fresh, continuous speed samples |
+| Warm-up View | Two-minute fluid histories on a shared temperature scale and a session summary showing first, current, change and peak for each fluid | Oil temperature when supplied |
+| Shift View | Shift lights, RPM above or below the chosen shift point, a 30-second trace and a session high | RPM and speed when supplied |
 
-The display uses mph, psi and degrees Fahrenheit. The shift indicator starts off.
-Missing or stale readings show an unavailable state. Turn the iDrive controller
-to switch between the overview and the second screen. Press Back to return to
-the overview. On Drive View’s trace screen, press the controller to reset peak
-boost. In Shift View, press the controller or Options to set a shift point or
-reset the session high.
-Optional status supplies the app title to Manager. Sprint Timer and Shift View
-keep records and preferences in their respective app data directories. Sprint
-Timer keeps the detailed review for the current app session and restores the
-saved 0–60 mph times after reopening. Use Sprint Timer on a closed course.
+The display uses mph, psi and degrees Fahrenheit. Turn the controller clockwise
+to see more detail and counterclockwise to go back. Back moves up one screen
+and returns to Manager from the overview.
+
+- **Drive View.** Turn past the live traces to see the highest boost since launch
+  or reset. Each companion reading shows its source and how long before the peak
+  it was sampled. A missing or later sample leaves that reading unavailable.
+  Press the controller twice on the snapshot to clear the peak, or Back to keep it.
+- **Sprint Timer.** Turn to review the latest completed run. The gold markers show
+  the estimated 30 and 60 mph crossings. The time axis begins at the last
+  standstill sample. The trace, splits and times reopen together. Records from
+  older versions retain their times. If a save fails, the review offers a retry
+  when a storage path is available. Use Sprint Timer on a closed course.
+- **Warm-up View.** Turn through history to the session summary. First and peak
+  belong to the indicated source for each fluid. If the feed drops out, the
+  historical values remain visible and the current value and change clear.
+- **Shift View.** Press the controller or Options for five presets and a custom
+  target from 1,000 to 8,000 RPM in 50-RPM steps. Press to save the highlighted
+  setting, or Back to cancel. The indicator defaults to Off. Resetting the session
+  high requires choosing Reset in the confirmation screen.
+
+Sprint Timer and Shift View keep their records and preferences in their
+respective app data directories. Drive and Warm-up session values last until
+the app closes.
 
 ## Optional diagnostic readings
 

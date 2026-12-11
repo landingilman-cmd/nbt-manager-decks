@@ -133,6 +133,7 @@ int display(Lifecycle& bridge, uint32_t* frame) {
     nbt::controller::Input controller;
     Session session = {bridge, view};
     uint64_t last_present = nbt::app::monotonic_ms();
+    uint64_t last_upload = last_present;
     uint64_t last_cds_poll = 0;
     while (!bridge.stopping()) {
         uint64_t now = nbt::app::monotonic_ms();
@@ -147,21 +148,28 @@ int display(Lifecycle& bridge, uint32_t* frame) {
                 last_cds_poll = now;
             }
             DeckTelemetry queue[16];
-            size_t count;
-            do {
-                count = deck_telemetry_drain(collector, queue, 16);
+            // Service the controller and Manager even under sustained input.
+            // Up to 64 events fit in the collector queue.
+            for (unsigned batch = 0; batch < 4 && !bridge.stopping(); ++batch) {
+                const size_t count = deck_telemetry_read(collector, queue, 16);
                 now = nbt::app::monotonic_ms();
                 for (size_t i = 0; i < count; ++i) {
                     current = queue[i];
                     view.update(current, now);
                     current.discontinuity = 0;
                 }
-            } while (count == 16 && !bridge.stopping());
+                if (count < 16) break;
+            }
         }
         // The view ages its last real readings even when no new frame arrives.
         view.update(current, now);
-        const bool refreshed = view.draw(frame);
-        if (refreshed) texture.upload(frame);
+        // A full 1280x480 RGBA upload is 2.34 MiB. Sample all events while
+        // coalescing visible changes to at most 30 frames per second.
+        const bool refreshed = now - last_upload >= 34 && view.draw(frame);
+        if (refreshed) {
+            texture.upload(frame);
+            last_upload = now;
+        }
         const bool show = bridge.consume_show_requested();
         if (refreshed || show || now - last_present >= 500) {
             texture.present(video.window_width(), video.window_height());

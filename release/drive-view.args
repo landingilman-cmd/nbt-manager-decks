@@ -17,7 +17,7 @@ Menu|Drive View
 --text
 Shows speed, RPM, oil temperature, live boost and session peak boost.
 --text
-Turn the controller for 30-second boost and RPM traces with signal sources.
+Turn for 30-second traces and the RPM, speed and oil temperature captured at peak boost.
 --text
 Optional diagnostics use the read-only control units listed in NBT Manager.
 --icon

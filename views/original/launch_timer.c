@@ -53,13 +53,22 @@ static int launch(launch_timer *t, uint64_t now_ms, int kph) {
 }
 
 static int running(launch_timer *t, uint64_t now_ms, int kph) {
-    if (!kph || now_ms - t->start_ms > LT_TIMEOUT_MS || kph <= t->peak_kph - LT_LIFT_KPH) return abort_run(t);
+    if (!kph || kph <= t->peak_kph - LT_LIFT_KPH) return abort_run(t);
     if (kph > t->peak_kph) t->peak_kph = kph;
-    if (kph == t->change_kph) return LT_EV_NONE;
-    if (!t->start_mkph && !t->start_refined && kph > t->first_kph) refine_start(t, now_ms, kph);
+    if (!t->start_mkph && !t->start_refined && kph > t->first_kph) {
+        refine_start(t, now_ms, kph);
+        if ((unsigned)t->first_kph * 1000 >= LT_SPLIT_MKPH) {
+            const uint64_t early_split = crossing(t->start_ms, 0, t->first_ms, t->first_kph, LT_SPLIT_MKPH);
+            t->split30_ms = (uint32_t)(early_split - t->start_ms);
+        }
+    }
 
     uint64_t split = crossing(t->change_ms, t->change_kph, now_ms, kph, LT_SPLIT_MKPH);
     uint64_t finish = crossing(t->change_ms, t->change_kph, now_ms, kph, (int32_t)t->finish_mkph);
+    // A sample can arrive just after the limit while its crossing was in time.
+    // Validate the interval using the refined start that will be saved on disk.
+    if ((finish ? finish : now_ms) - t->start_ms > LT_TIMEOUT_MS) return abort_run(t);
+    /* Repeated speeds advance the lower bound for the next crossing. */
     t->change_ms = now_ms;
     t->change_kph = kph;
     if (!t->start_mkph && split && !t->split30_ms) t->split30_ms = (uint32_t)(split - t->start_ms);

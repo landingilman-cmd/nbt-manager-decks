@@ -107,6 +107,12 @@ bool available(const DeckReading& value, uint64_t now, unsigned age) {
     return value.sampled_ms && isfinite(value.value) && deck_reading_fresh(&value, now, age);
 }
 
+DeckReading thermalReading(DeckReading reading) {
+    // Bounds cover the accepted temperature formats in the telemetry decoders.
+    if (!(reading.value >= -48 && reading.value <= 215)) reading.valid = 0;
+    return reading;
+}
+
 const char* sourceName(int source) {
     switch (source) {
         case DECK_LINK_DIAG: return "Diag";
@@ -173,7 +179,7 @@ View::View(App app, const char* dir)
     : app_(app), last_(), now_(0), opened_(0), last_speed_ms_(0), selected_(0), cursor_(0),
       opened_set_(false), options_(false), dirty_(true), save_failed_(false), best_(false),
       saved_(true), images_(), labels_(), path_(), records_(), run_trace_(), review_(), sprint_gap_(0),
-      details_(false), boost_peak_valid_(false), boost_peak_(0), reset_through_(0) {
+      confirm_peak_reset_(false), peak_(), reset_through_(0) {
     lt_init(&timer_);
     if (dir && *dir && (app==App::Shift || app==App::Sprint)) {
         const char* leaf=app==App::Shift ? "ShiftView.prefs" : "SprintTimer.records";
@@ -182,9 +188,9 @@ View::View(App app, const char* dir)
     }
     if (path_[0] && app==App::Shift) {
         bool unused=false;
-        loadGaugePreferences(path_,ShiftViewState::TargetCount,selected_,unused);
+        loadGaugePreferences(path_,ShiftViewState::SettingCount,selected_,unused);
     } else if (path_[0] && app==App::Sprint) {
-        records_=loadLaunchRecords(path_);
+        RunReview::load(path_, records_, review_);
     }
     const unsigned count=u16(deck_art_data);
     for (unsigned i=0;i<count;++i) {
@@ -196,14 +202,14 @@ View::View(App app, const char* dir)
 void View::image(unsigned model,unsigned asset) {
     if (model<ModelCount && images_[model]!=asset) {
         images_[model]=asset;
-        if (!details_) dirty_ = true;
+        if (page_ == Page::Overview) dirty_ = true;
     }
 }
 
 void View::label(unsigned slot,const char* value) {
     if (slot<4 && strcmp(labels_[slot],value)) {
         snprintf(labels_[slot],sizeof labels_[slot],"%s",value);
-        if (!details_) dirty_ = true;
+        if (page_ == Page::Overview) dirty_ = true;
     }
 }
 
@@ -224,24 +230,35 @@ void View::update(const DeckTelemetry& data,uint64_t now_ms) {
     if (now_ms<now_) return;
     const bool gap = data.discontinuity &&
         (!last_.discontinuity || last_.updated_ms != data.updated_ms);
+    if (gap) {
+        for (History& series : history_) series.valid = false;
+    }
     if (app_ == App::Sprint && (gap || last_.speed_kph.source != data.speed_kph.source)) {
         clearRun();
-        last_speed_ms_ = 0;
+        // A fallback source can expose a cached standstill older than the last
+        // observed moving sample. Only newer samples can arm the next attempt.
     }
     if (app_ == App::Warmup) {
         if (gap || last_.oil_c.source != data.oil_c.source) trends_[0].reset();
         if (gap || last_.coolant_c.source != data.coolant_c.source) trends_[1].reset();
         if (gap || last_.trans_c.source != data.trans_c.source) trends_[2].reset();
     }
-    if (app_ == App::Sprint && !details_ &&
+    if (app_ == App::Sprint && page_ == Page::Overview &&
         (last_.speed_kph.source != data.speed_kph.source ||
          available(last_.speed_kph, now_, DRIVE_STALE_MS) !=
              available(data.speed_kph, now_ms, DRIVE_STALE_MS))) dirty_ = true;
     last_=data;
-    const bool clock_step = now_ms / 200 != now_ / 200;
+    if (app_ == App::Shift) {
+        // The chart, the lights and the session high must accept the same sample.
+        last_.rpm.valid = last_.rpm.valid && last_.rpm.value >= 0 && last_.rpm.value <= ShiftViewMaxRpm;
+        last_.speed_kph.valid = last_.speed_kph.valid && last_.speed_kph.value >= 0 &&
+                                last_.speed_kph.value <= ShiftViewMaxKph;
+    }
+    const unsigned redraw_interval = (app_ == App::Drive && page_ == Page::Summary) ? 1000 : 200;
+    const bool clock_step = now_ms / redraw_interval != now_ / redraw_interval;
     now_=now_ms;
     updateDetails();
-    if (details_ && clock_step) dirty_ = true;
+    if (page_ != Page::Overview && app_ != App::Sprint && clock_step) dirty_ = true;
     switch (app_) {
         case App::Drive: drive(); break;
         case App::Sprint: sprint(); break;
@@ -279,7 +296,8 @@ void View::drive() {
     } else strcpy(reading, "--");
     label(0, reading);
     strcpy(reading, "--");
-    if (boost_peak_valid_) snprintf(reading, sizeof reading, "%.1f", boost_peak_ > -.05 && boost_peak_ < .05 ? 0.0 : boost_peak_);
+    if (peak_.boost.valid) snprintf(reading, sizeof reading, "%.1f",
+                                    fabs(peak_.boost.value) < .05 ? 0.0 : peak_.boost.value);
     label(1, reading);
     strcpy(reading, "--");
     if (ok[3]) snprintf(reading, sizeof reading, "%.1f", last_.oil_c.value * 1.8 + 32);
@@ -311,12 +329,21 @@ void View::warmup() {
     label(0, mixed ? "Diagnostics + car data" : cds ? "Car data (CDS)" :
              current && ethernet ? "Manager diagnostics" : "");
     for (unsigned i=0;i<3;++i) {
-        const DeckReading& sample=*readings[i];
+        const DeckReading sample=thermalReading(*readings[i]);
         unsigned badge=0,bar=59100;
         char reading[12]="--";
-        if (i==2 && local && !available(sample,now_,3500)) {
+        if (((i == 2 && local) || (i == 1 && cds)) && !available(sample,now_,BD_TEMP_STALE_MS)) {
             trends_[i].reset(); badge=5;
-        } else if (available(sample,now_,3500) && sample.value>=-48 && sample.value<=215) {
+        } else if (available(sample,now_,BD_TEMP_STALE_MS)) {
+            if (sample.source >= DECK_LINK_UNKNOWN && sample.source <= DECK_LINK_MIXED) {
+                thermal_source_[i] = static_cast<unsigned>(sample.source);
+                ThermalCapture& capture = thermal_capture_[i][sample.source];
+                if (sample.sampled_ms > capture.sampled) {
+                    if (!capture.sampled) capture.first_c = capture.peak_c = sample.value;
+                    if (sample.value > capture.peak_c) capture.peak_c = sample.value;
+                    capture.sampled = sample.sampled_ms;
+                }
+            }
             const double f=sample.value*1.8+32;
             const double scale=(f+60.)/420.;
             const unsigned step=scale<=0 ? 0u : scale>=1 ? 32u : static_cast<unsigned>(scale*32.+.5);
@@ -324,7 +351,11 @@ void View::warmup() {
             snprintf(reading,sizeof reading,"%.0f",f);
             trends_[i].observe(sample.value,sample.sampled_ms);
             badge=1+unsigned(trends_[i].result());
-        } else trends_[i].reset();
+        } else {
+            trends_[i].reset();
+            if (sample.valid && sample.sampled_ms && sample.sampled_ms <= now_ &&
+                now_ - sample.sampled_ms >= BD_TEMP_STALE_MS) badge = 6;
+        }
         const char* alphabet="0123456789- ";
         const unsigned length=unsigned(strlen(reading));
         for (unsigned j=0;j<4;++j) {
@@ -334,18 +365,6 @@ void View::warmup() {
         image(80+i,59030+badge);
         image(90+i,bar);
     }
-}
-
-void View::RunTrace::start(uint64_t standstill) {
-    memset(samples, 0, sizeof samples);
-    zero = standstill;
-    duration = 0;
-}
-
-void View::RunTrace::record(uint64_t time, int kph) {
-    if (!zero || time <= zero || time - zero >= Capacity * Interval) return;
-    duration = static_cast<unsigned>(time - zero);
-    samples[duration / Interval] = {duration, kph};
 }
 
 void View::clearRun() {
@@ -376,10 +395,11 @@ void View::acceptSpeed(uint64_t sampled,int kph) {
     if (event==LT_EV_FINISHED && timer_.result_ms) {
         best_=lt_is_better(timer_.result_ms,records_.best_ms);
         records_=withFinishedRun(records_,timer_.result_ms);
-        saved_=path_[0] && saveLaunchRecords(path_,records_);
-        review_ = {run_trace_, timer_.split30_ms, timer_.result_ms, sprint_gap_, timer_.peak_kph,
-                   last_.speed_kph.source, best_, saved_};
-        if (details_) dirty_ = true;
+        const unsigned launch_offset = static_cast<unsigned>(timer_.start_ms - timer_.last_zero_ms);
+        review_ = {run_trace_, timer_.split30_ms, timer_.result_ms, sprint_gap_, launch_offset,
+                   timer_.peak_kph, last_.speed_kph.source, best_, false};
+        review_.saved = saved_ = path_[0] && review_.save(path_, records_);
+        if (page_ != Page::Overview) dirty_ = true;
     }
 }
 
@@ -430,8 +450,8 @@ void View::sprint() {
 }
 
 void View::shift() {
-    const bool rpmOk=available(last_.rpm,now_,DRIVE_STALE_MS) && last_.rpm.value>=0 && last_.rpm.value<=ShiftViewMaxRpm;
-    const bool speedOk=available(last_.speed_kph,now_,DRIVE_STALE_MS) && last_.speed_kph.value>=0 && last_.speed_kph.value<=ShiftViewMaxKph;
+    const bool rpmOk=available(last_.rpm,now_,DRIVE_STALE_MS);
+    const bool speedOk=available(last_.speed_kph,now_,DRIVE_STALE_MS);
     const int rpm=rpmOk ? int(last_.rpm.value+.5) : -1;
     const int mph=speedOk ? int(last_.speed_kph.value*.621371+.5) : -1;
     if (rpmOk) shift_.observe(rpm,last_.rpm.sampled_ms,now_);
@@ -443,8 +463,7 @@ void View::shift() {
     glyphs(66,61650,3,ShiftGlyphs,value,61661);
     image(51,61610+ShiftViewState::stage(rpm,selected_));
     const bool stale=(last_.rpm.valid && !rpmOk) || (last_.speed_kph.valid && !speedOk);
-    const char* status=save_failed_ ? "Target setting could not be saved" :
-        rpmOk && speedOk ? "RPM + speed live" : rpmOk ? "RPM live | speed unavailable" :
+    const char* status=rpmOk && speedOk ? "RPM + speed live" : rpmOk ? "RPM live | speed unavailable" :
         speedOk ? "Speed live | RPM unavailable" : stale ? "Telemetry stale" :
         last_.updated_ms ? "RPM and speed unavailable" : now_-opened_<3000u ? "Waiting for telemetry" : "No fresh telemetry";
     label(0,status);
@@ -453,73 +472,125 @@ void View::shift() {
     label(1,target ? value : "Off");
     if (!target) label(2,"Set target in Options");
     else if (!rpmOk) label(2,"RPM unavailable");
-    else if (unsigned(rpm)>=target) label(2,"Shift point reached");
-    else {formatRpm(value,sizeof value,target-unsigned(rpm)," RPM below target"); label(2,value);}
+    else if (unsigned(rpm)==target) label(2,"At shift point");
+    else {
+        const bool above = unsigned(rpm) > target;
+        formatRpm(value, sizeof value, above ? unsigned(rpm) - target : target - unsigned(rpm),
+                  above ? " RPM above target" : " RPM below target");
+        label(2, value);
+    }
     if (shift_.peak()>=0) formatRpm(value,sizeof value,unsigned(shift_.peak())," RPM");
     label(3,shift_.peak()>=0 ? value : "--");
 }
 
 bool View::input(Input action,uint64_t now_ms) {
-    if (action==Input::Back) {
-        if (!options_ && !details_) return true;
-        if (options_) options_ = false;
-        else details_ = false;
+    if (app_ == App::Shift && options_) {
+        shiftInput(action, now_ms);
+        return false;
+    }
+    if (app_ == App::Shift && (action == Input::Options || action == Input::Select)) {
+        options_ = true;
+        shift_menu_ = ShiftMenu::Targets;
+        cursor_ = selected_ < ShiftViewState::TargetCount ? selected_ : unsigned(ShiftViewState::CustomRow);
+        save_failed_ = false;
         dirty_ = true;
         return false;
     }
-    if (!options_ && (action == Input::Up || action == Input::Down ||
-                      (app_ != App::Shift && !details_ && action == Input::Select))) {
-        details_ = !details_;
+
+    const bool has_summary = app_ == App::Drive || app_ == App::Warmup;
+    const Page previous = page_;
+    if (confirm_peak_reset_ && (action == Input::Back || action == Input::Up)) {
+        confirm_peak_reset_ = false;
         dirty_ = true;
-        return false;
-    }
-    if (app_ != App::Shift) {
-        if (app_ == App::Drive && details_ && action == Input::Select) {
-            boost_peak_valid_ = false;
-            reset_through_ = now_ms;
-            drive();
+    } else if (action == Input::Back || action == Input::Up) {
+        if (page_ == Page::Overview) return action == Input::Back;
+        page_ = page_ == Page::Summary ? Page::Detail : Page::Overview;
+    } else if (action == Input::Down || (action == Input::Select && page_ == Page::Overview)) {
+        if (page_ == Page::Overview) page_ = Page::Detail;
+        else if (has_summary) page_ = Page::Summary;
+    } else if (action == Input::Select) {
+        if (page_ == Page::Detail && has_summary) page_ = Page::Summary;
+        else if (app_ == App::Warmup) page_ = Page::Detail;
+        else if (app_ == App::Drive && peak_.boost.valid) {
+            if (confirm_peak_reset_) {
+                peak_ = {};
+                reset_through_ = now_ms;
+                drive();
+            }
+            confirm_peak_reset_ = !confirm_peak_reset_;
+            dirty_ = true;
+        } else if (app_ == App::Sprint && review_.elapsed && !review_.saved && path_[0]) {
+            review_.saved = saved_ = review_.save(path_, records_);
+            sprint();
             dirty_ = true;
         }
-        return false;
     }
-    if (action==Input::Options || (!options_ && action==Input::Select)) {
-        options_=!options_; cursor_=selected_; dirty_=true;
-    } else if (options_) {
-        if (action==Input::Up && cursor_>0) --cursor_;
-        if (action==Input::Down && cursor_<ShiftViewState::TargetCount) ++cursor_;
-        if (action==Input::Select) {
-            if (cursor_==ShiftViewState::TargetCount) shift_.reset(now_ms);
-            else if (cursor_!=selected_ || save_failed_) {
-                const unsigned char data[]={'G',1,static_cast<unsigned char>(cursor_),0};
-                save_failed_=!path_[0] || !savePersistentBytes(path_,data,sizeof data);
-                if (!save_failed_) selected_=cursor_;
-            }
-            options_=false;
-            shift();
-        }
-        dirty_=true;
-    }
+    if (page_ != previous) dirty_ = true;
     return false;
 }
 
-View::History::History() : buckets(), newest(0), cutoff(0), source(0), valid(false) {}
-
-void View::History::reset(uint64_t through) {
-    memset(buckets, 0, sizeof buckets);
-    newest = 0;
-    cutoff = through;
-    source = 0;
-    valid = false;
+void View::applyShiftTarget(unsigned setting) {
+    if (setting != selected_) {
+        const unsigned char bytes[] = {'G', 1, static_cast<unsigned char>(setting), 0};
+        save_failed_ = !path_[0] || !savePersistentBytes(path_, bytes, sizeof bytes);
+        if (save_failed_) return;
+        selected_ = setting;
+    }
+    options_ = false;
+    shift();
 }
+
+void View::shiftInput(Input action, uint64_t now_ms) {
+    dirty_ = true;
+    save_failed_ = false;
+    if (action == Input::Back || action == Input::Options) {
+        if (action == Input::Options || shift_menu_ == ShiftMenu::Targets) options_ = false;
+        else shift_menu_ = ShiftMenu::Targets;
+        return;
+    }
+    switch (shift_menu_) {
+    case ShiftMenu::Custom:
+        if (action == Input::Down && edit_rpm_ < ShiftViewState::MaxCustomRpm) edit_rpm_ += ShiftViewState::StepRpm;
+        if (action == Input::Up && edit_rpm_ > ShiftViewState::MinCustomRpm) edit_rpm_ -= ShiftViewState::StepRpm;
+        if (action == Input::Select) applyShiftTarget(ShiftViewState::customSetting(edit_rpm_));
+        break;
+    case ShiftMenu::Reset:
+        if (action == Input::Up || action == Input::Down) confirm_reset_ = action == Input::Down;
+        if (action == Input::Select) {
+            if (confirm_reset_) {
+                shift_.reset(now_ms);
+                shift();
+            }
+            options_ = false;
+        }
+        break;
+    case ShiftMenu::Targets:
+        if (action == Input::Up && cursor_ > 0) --cursor_;
+        if (action == Input::Down && cursor_ < ShiftViewState::ResetRow) ++cursor_;
+        if (action != Input::Select) break;
+        if (cursor_ == ShiftViewState::CustomRow) {
+            edit_rpm_ = selected_ ? ShiftViewState::target(selected_) : 6000;
+            shift_menu_ = ShiftMenu::Custom;
+        } else if (cursor_ == ShiftViewState::ResetRow) {
+            confirm_reset_ = false;
+            shift_menu_ = ShiftMenu::Reset;
+        } else {
+            applyShiftTarget(cursor_);
+        }
+        break;
+    }
+}
+
+View::History::History() : buckets(), newest(0), source(0), valid(false) {}
 
 void View::History::observe(const DeckReading& reading, uint64_t now,
                             unsigned age, unsigned interval) {
-    if (reading.sampled_ms <= cutoff || reading.sampled_ms > now) return;
-    if (source && reading.source != source && reading.sampled_ms >= newest) reset(cutoff);
+    if (reading.sampled_ms > now) return;
+    if (reading.source != source || !available(reading, now, age)) valid = false;
+    source = reading.source;
     if (reading.sampled_ms <= newest) return;
     const bool continuous = valid && reading.sampled_ms - newest < age;
     newest = reading.sampled_ms;
-    source = reading.source;
     const uint64_t time = newest / interval + 1;
     Bucket& bucket = buckets[time % Capacity];
     valid = available(reading, now, age);
@@ -528,7 +599,7 @@ void View::History::observe(const DeckReading& reading, uint64_t now,
         return;
     }
     const float value = static_cast<float>(reading.value);
-    if (bucket.time != time) bucket = {time, value, value, value, continuous};
+    if (bucket.time != time || !continuous) bucket = {time, value, value, value, continuous};
     else {
         if (value < bucket.low) bucket.low = value;
         if (value > bucket.high) bucket.high = value;
@@ -546,16 +617,21 @@ void View::updateDetails() {
     if (app_ == App::Drive) {
         const auto& boost = last_.boost_psi;
         if (available(boost, now_, 2500) && boost.sampled_ms > reset_through_ &&
-            (!boost_peak_valid_ || boost.value > boost_peak_)) {
-            boost_peak_ = boost.value;
-            boost_peak_valid_ = true;
+            boost.sampled_ms > peak_.boost.sampled_ms &&
+            (!peak_.boost.valid || boost.value > peak_.boost.value)) {
+            const auto at_peak = [&](const DeckReading& reading, unsigned max_age) {
+                return available(reading, boost.sampled_ms, max_age) ? reading : DeckReading{};
+            };
+            peak_ = {boost, at_peak(last_.rpm, 750), at_peak(last_.speed_kph, 750), at_peak(last_.oil_c, 3500)};
+            confirm_peak_reset_ = false;
+            if (page_ == Page::Summary) dirty_ = true;
         }
         history_[0].observe(boost, now_, 2500, 500);
         history_[1].observe(last_.rpm, now_, 750, 500);
     } else if (app_ == App::Warmup) {
-        history_[0].observe(last_.oil_c, now_, 3500, 2000);
-        history_[1].observe(last_.coolant_c, now_, 3500, 2000);
-        history_[2].observe(last_.trans_c, now_, 3500, 2000);
+        history_[0].observe(thermalReading(last_.oil_c), now_, BD_TEMP_STALE_MS, 2000);
+        history_[1].observe(thermalReading(last_.coolant_c), now_, BD_TEMP_STALE_MS, 2000);
+        history_[2].observe(thermalReading(last_.trans_c), now_, BD_TEMP_STALE_MS, 2000);
     } else if (app_ == App::Shift) {
         history_[0].observe(last_.rpm, now_, 750, 500);
     }
@@ -563,7 +639,7 @@ void View::updateDetails() {
 
 void View::drawHistory(uint32_t* out, const History& series, unsigned interval,
                        int x, int y, int width, int height, double lo, double hi,
-                       double multiplier, double offset, uint32_t color) const {
+                       double multiplier, double offset, uint32_t color, const char* unit) const {
     const auto ordinate = [&](float raw) {
         const double fraction = (raw * multiplier + offset - lo) / (hi - lo);
         return y + height - static_cast<int>((fraction < 0 ? 0 : fraction > 1 ? 1 : fraction)
@@ -571,7 +647,6 @@ void View::drawHistory(uint32_t* out, const History& series, unsigned interval,
     };
     for (int i = 0; i <= 4; ++i) fill(out, x + i * width / 4, y, 1, height + 1, Grid);
     for (int i = 0; i <= 2; ++i) fill(out, x, y + i * height / 2, width + 1, 1, Grid);
-    const char* const unit = multiplier == 1.8 ? " F" : (hi == 8000 ? "" : " psi");
     char limit[28];
     snprintf(limit, sizeof limit, "%.0f%s", hi, unit);
     line(out, x - 69, y - 12, 67, 25, limit, 0);
@@ -627,33 +702,164 @@ void View::drawOverviewExtras(uint32_t* out) const {
     }
 }
 
+void View::thermalLimits(int& low_f, int& high_f) const {
+    // Use one scale for the three fluids. Ten-degree steps keep the ticks readable
+    // and a minimum span keeps tiny changes from filling the entire graph.
+    double low = 0, high = 0;
+    bool seen = false;
+    for (const History& series : history_) {
+        for (unsigned i = 0; i < History::Capacity; ++i) {
+            const unsigned back = i * 2000;
+            if (back > now_) break;
+            const History::Bucket* bucket = series.at(now_ - back, 2000);
+            if (!bucket) continue;
+            const double bottom = bucket->low * 1.8 + 32;
+            const double top = bucket->high * 1.8 + 32;
+            if (!seen || bottom < low) low = bottom;
+            if (!seen || top > high) high = top;
+            seen = true;
+        }
+    }
+    if (!seen) {
+        low_f = 0;
+        high_f = 240;
+        return;
+    }
+    low_f = 10 * static_cast<int>(floor((low - 3) / 10));
+    high_f = 10 * static_cast<int>(ceil((high + 3) / 10));
+    if (high_f - low_f < 40) {
+        low_f = 10 * static_cast<int>(floor(((low + high) * .5 - 20) / 10));
+        high_f = low_f + 40;
+    }
+}
+
+void View::drawThermalSummary(uint32_t* out) const {
+    const char* const names[] = {"Engine oil", "Engine coolant", "Transmission"};
+    const DeckReading* fluids[] = {&last_.oil_c, &last_.coolant_c, &last_.trans_c};
+    const uint32_t colors[] = {Gold, Cyan, Violet};
+    const int columns[] = {396, 621, 839, 1057};
+    const char* const headings[] = {"First", "Current", "Change", "Peak"};
+    for (unsigned col = 0; col < 4; ++col) line(out, columns[col], 89, 165, 40, headings[col], 1);
+    for (unsigned i = 0; i < 3; ++i) {
+        const int y = 138 + static_cast<int>(i) * 91;
+        const DeckReading reading = thermalReading(*fluids[i]);
+        const ThermalCapture& capture = thermal_capture_[i][thermal_source_[i]];
+        const bool live = available(reading, now_, BD_TEMP_STALE_MS) &&
+                          reading.source == static_cast<int>(thermal_source_[i]);
+        fill(out, 52, y, 1176, 78, Card);
+        fill(out, 52, y, 4, 78, colors[i]);
+        line(out, 74, y+3, 310, 39, names[i], 2);
+        const char* source = sourceName(thermal_source_[i]);
+        line(out, 74, y+40, 310, 33, !capture.sampled ? "Awaiting first reading" :
+             *source ? source : "Source unknown", 0);
+        char value[32];
+        if (capture.sampled) snprintf(value, sizeof value, "%.0f F", capture.first_c * 1.8 + 32);
+        else strcpy(value, "--");
+        line(out, columns[0], y, 165, 78, value, 2);
+        if (live) snprintf(value, sizeof value, "%.0f F", reading.value * 1.8 + 32);
+        else strcpy(value, capture.sampled ? "No reading" : "--");
+        line(out, columns[1], y, 179, 78, value, live ? 2 : 0);
+        if (capture.sampled && live) {
+            const double change = (reading.value - capture.first_c) * 1.8;
+            if (fabs(change) < .5) strcpy(value, "0 F");
+            else snprintf(value, sizeof value, "%+.0f F", change);
+        } else strcpy(value, "--");
+        line(out, columns[2], y, 165, 78, value, 2);
+        if (capture.sampled) snprintf(value, sizeof value, "%.0f F", capture.peak_c * 1.8 + 32);
+        else strcpy(value, "--");
+        line(out, columns[3], y, 165, 78, value, 2);
+    }
+    line(out, 52, 430, 1176, 40, "First and peak since app opened, per source    |    Press for history", 0);
+}
+
+void View::drawBoostPeak(uint32_t* out) const {
+    card(out, 52, 96, 450, 322, Cyan);
+    card(out, 522, 96, 706, 322, Gold);
+    line(out, 76, 116, 398, 46, "Highest gauge boost", 2);
+    line(out, 548, 116, 648, 46, "Readings at the peak", 2);
+    if (!peak_.boost.valid) {
+        line(out, 76, 194, 398, 60, "-- psi", 2);
+        line(out, 548, 194, 648, 48, "Waiting for a fresh boost reading", 1);
+        line(out, 548, 249, 648, 45, "Boost uses NBT Manager diagnostics.", 0);
+        return;
+    }
+    char text[96];
+    const double boost = fabs(peak_.boost.value) < .05 ? 0.0 : peak_.boost.value;
+    snprintf(text, sizeof text, "%.1f psi", boost);
+    line(out, 76, 186, 398, 66, text, 2);
+    const unsigned seconds = unsigned((now_ - peak_.boost.sampled_ms) / 1000);
+    if (seconds < 60) snprintf(text, sizeof text, "%u s ago", seconds);
+    else snprintf(text, sizeof text, "%u min %u s ago", seconds / 60, seconds % 60);
+    line(out, 76, 279, 398, 47, text, 1);
+    const char* source = sourceName(peak_.boost.source);
+    line(out, 76, 337, 398, 39, *source ? source : "Source unknown", 0);
+    const DeckReading* channels[] = {&peak_.rpm, &peak_.speed, &peak_.oil};
+    const char* const names[] = {"Engine speed", "Road speed", "Engine oil"};
+    for (unsigned i = 0; i < 3; ++i) {
+        const int y = 175 + int(i) * 76;
+        const DeckReading& reading = *channels[i];
+        line(out, 548, y, 255, 39, names[i], 1);
+        if (!reading.valid) {
+            line(out, 811, y, 397, 39, "No sample at peak", 0);
+            continue;
+        }
+        if (i == 0) snprintf(text, sizeof text, "%.0f rpm", reading.value);
+        else if (i == 1) snprintf(text, sizeof text, "%.0f mph", reading.value * .621371);
+        else snprintf(text, sizeof text, "%.0f F", reading.value * 1.8 + 32);
+        line(out, 811, y, 397, 39, text, 2);
+        const unsigned lag = unsigned(peak_.boost.sampled_ms - reading.sampled_ms);
+        const char* from = sourceName(reading.source);
+        if (lag) snprintf(text, sizeof text, "%s  |  %u ms earlier", *from ? from : "Source unknown", lag);
+        else snprintf(text, sizeof text, "%s  |  Same timestamp", *from ? from : "Source unknown");
+        line(out, 811, y + 32, 397, 31, text, 0);
+    }
+    line(out, 52, 430, 1176, 40, confirm_peak_reset_ ?
+         "Clear this peak? Press to clear   |   Back to keep" : "Press controller to reset the peak", 0);
+}
+
 void View::drawDetails(uint32_t* out) const {
     fill(out, 0, 0, Width, Height, Background);
     static const char* const title[] = {"Drive View", "Sprint Timer", "Warm-up View", "Shift View"};
     static const char* const name[] = {"Live traces", "Run review", "Thermal history", "RPM trace"};
     const unsigned page = static_cast<unsigned>(app_);
     line(out, 52, 19, 275, 50, title[page], 2);
-    line(out, 334, 21, 465, 49, name[page], 1);
-    line(out, 930, 21, 302, 49, "Back  |  Overview", 0);
+    const bool thermal_session = app_ == App::Warmup && page_ == Page::Summary;
+    const bool peak_snapshot = app_ == App::Drive && page_ == Page::Summary;
+    const char* heading = thermal_session ? "Session summary" : peak_snapshot ? "Peak snapshot" : name[page];
+    const char* back = thermal_session ? "Back  |  History" : confirm_peak_reset_ ? "Back  |  Cancel" :
+                       peak_snapshot ? "Back  |  Live traces" : "Back  |  Overview";
+    line(out, 334, 21, 465, 49, heading, 1);
+    line(out, 930, 21, 302, 49, back, 0);
     fill(out, 52, 74, 1176, 2, Grid);
     char text[96];
+    if (peak_snapshot) {
+        drawBoostPeak(out);
+        return;
+    }
 
     if (app_ == App::Warmup) {
+        if (thermal_session) {
+            drawThermalSummary(out);
+            return;
+        }
         const DeckReading* fluid[] = {&last_.oil_c, &last_.coolant_c, &last_.trans_c};
         const char* const names[] = {"Engine oil", "Engine coolant", "Transmission"};
         const uint32_t colors[] = {Gold, Cyan, Violet};
+        int low, high;
+        thermalLimits(low, high);
         for (unsigned i = 0; i < 3; ++i) {
             const int x = 52 + 400 * int(i);
             card(out, x, 96, 376, 322, colors[i]);
             line(out, x + 18, 111, 336, 38, names[i], 2);
-            readingStatus(text, sizeof text, *fluid[i], now_, 3500, 1.8, 32, "F");
+            if (images_[80 + i] == 59035) strcpy(text, "Diagnostics only");
+            else readingStatus(text, sizeof text, thermalReading(*fluid[i]), now_, BD_TEMP_STALE_MS, 1.8, 32, "F");
             line(out, x + 18, 154, 336, 38, text, 1);
             drawHistory(out, history_[i], 2000, x + 80, 218, 274, 131,
-                        -40, 320, 1.8, 32, colors[i]);
+                        low, high, 1.8, 32, colors[i], " F");
             line(out, x + 80, 361, 155, 35, "2 min ago", 0);
             line(out, x + 310, 361, 60, 35, "Now", 0);
         }
-        line(out, 52, 430, 1176, 40, "Same temperature scale across fluids", 0);
+        line(out, 52, 430, 1176, 40, "Shared scale in F    |    Press for session summary", 0);
         return;
     }
 
@@ -661,9 +867,19 @@ void View::drawDetails(uint32_t* out) const {
     card(out, 824, 96, 404, 322, Gold);
     if (app_ == App::Drive) {
         line(out, 72, 105, 694, 36, "Boost pressure", 2);
-        drawHistory(out, history_[0], 500, 151, 152, 612, 77, -15, 50, 1, 0, Cyan);
+        double boost_top = 20;
+        double rpm_top = 8000;
+        for (unsigned i = 0; i < History::Capacity; ++i) {
+            const unsigned back = i * 500;
+            if (back > now_) break;
+            const auto* pressure = history_[0].at(now_ - back, 500);
+            if (pressure && pressure->high > boost_top) boost_top = ceil(pressure->high / 10.) * 10.;
+            const auto* engine = history_[1].at(now_ - back, 500);
+            if (engine && engine->high > rpm_top) rpm_top = ceil(engine->high / 2000.) * 2000.;
+        }
+        drawHistory(out, history_[0], 500, 151, 152, 612, 77, -15, boost_top, 1, 0, Cyan, " psi");
         line(out, 72, 247, 694, 36, "Engine speed", 2);
-        drawHistory(out, history_[1], 500, 151, 294, 612, 77, 0, 8000, 1, 0, Violet);
+        drawHistory(out, history_[1], 500, 151, 294, 612, 77, 0, rpm_top, 1, 0, Violet);
         line(out, 151, 377, 155, 31, "30 s ago", 0);
         line(out, 719, 377, 60, 31, "Now", 0);
         line(out, 845, 109, 367, 37, "Current readings", 2);
@@ -678,18 +894,26 @@ void View::drawDetails(uint32_t* out) const {
             readingStatus(text, sizeof text, *values[i], now_, ages[i], multipliers[i], i == 3 ? 32 : 0, units[i]);
             line(out, 845, y + 26, 366, 28, text, 1);
         }
-        if (boost_peak_valid_) snprintf(text, sizeof text, "Peak %.1f psi   |   Press controller to reset", boost_peak_);
-        else snprintf(text, sizeof text, "Peak boost appears after the first valid reading");
+        if (peak_.boost.valid) snprintf(text, sizeof text, "Peak %.1f psi   |   Turn or press for peak snapshot >", fabs(peak_.boost.value) < .05 ? 0.0 : peak_.boost.value);
+        else snprintf(text, sizeof text, "Boost requires diagnostics   |   Turn for peak snapshot >");
         line(out, 52, 430, 1176, 40, text, 0);
     } else if (app_ == App::Shift) {
-        line(out, 72, 111, 690, 40, "Engine speed", 2);
+        line(out, 72, 111, 425, 40, "Engine speed (RPM)", 2);
         constexpr int PlotX = 152, PlotY = 184, PlotWidth = 612, PlotHeight = 152;
-        drawHistory(out, history_[0], 500, PlotX, PlotY, PlotWidth, PlotHeight, 0, 8000, 1, 0, Cyan);
+        unsigned ceiling = 8000;
+        for (unsigned i = 0; i < History::Capacity && 500u * i <= now_; ++i) {
+            const History::Bucket* bucket = history_[0].at(now_ - 500u * i, 500);
+            if (bucket && bucket->high > ceiling) ceiling = unsigned(ceil(bucket->high / 1000.)) * 1000;
+        }
+        drawHistory(out, history_[0], 500, PlotX, PlotY, PlotWidth, PlotHeight, 0, ceiling, 1, 0, Cyan);
         line(out, PlotX, 351, 155, 35, "30 s ago", 0);
         line(out, PlotX + PlotWidth - 44, 351, 60, 35, "Now", 0);
         const unsigned target = ShiftViewState::target(selected_);
         if (target) {
-            const int y = PlotY + PlotHeight - int((target * PlotHeight + 4000) / 8000);
+            fill(out, 567, 132, 9, 2, Gold);
+            fill(out, 582, 132, 9, 2, Gold);
+            line(out, 604, 112, 160, 40, "Shift point", 0);
+            const int y = PlotY + PlotHeight - int((target * PlotHeight + ceiling / 2) / ceiling);
             for (int x = PlotX; x < PlotX + PlotWidth - 8; x += 14) fill(out, x, y, 8, 2, Gold);
         }
         line(out, 845, 112, 365, 36, "Selected shift point", 2);
@@ -697,7 +921,12 @@ void View::drawDetails(uint32_t* out) const {
         line(out, 845, 199, 365, 34, labels_[2], 0);
         line(out, 845, 247, 365, 34, "Session high", 1);
         line(out, 845, 283, 365, 38, labels_[3], 2);
-        readingStatus(text, sizeof text, last_.rpm, now_, 750, 1, 0, "rpm");
+        if (available(last_.rpm, now_, DRIVE_STALE_MS)) {
+            char rpm[28];
+            formatRpm(rpm, sizeof rpm, unsigned(last_.rpm.value + .5), " RPM");
+            const char* source = sourceName(last_.rpm.source);
+            snprintf(text, sizeof text, "%s  |  %s", rpm, *source ? source : "Source unknown");
+        } else readingStatus(text, sizeof text, last_.rpm, now_, DRIVE_STALE_MS, 1, 0, "rpm");
         line(out, 845, 354, 365, 36, text, 0);
         line(out, 52, 430, 1176, 40, "Press controller for shift settings", 0);
     } else {
@@ -727,14 +956,27 @@ void View::drawDetails(uint32_t* out) const {
                 last_x = x;
                 last_y = y;
             }
+            const unsigned times[] = {review_.split, review_.elapsed};
+            for (int i = 0; i < 2; ++i) {
+                if (!times[i]) continue;
+                const int mph = 30 * (i + 1);
+                const int x = X + int((review_.launch_offset + times[i]) * W / window);
+                const int y = Y + H - (mph * H + ceiling / 2) / ceiling;
+                fill(out, x - 4, y - 4, 9, 9, Gold);
+                snprintf(text, sizeof text, "%d", mph);
+                const int label_x = x > X + W - 50 ? x - 44 : x + 8;
+                line(out, label_x, y + 2, 40, 30, text, 0);
+            }
         } else {
-            line(out, X + 18, Y, W - 36, H, "Complete a run to see its trace", 0);
+            line(out, X + 18, Y, W - 36, H,
+                 records_.last_ms ? "Older record contains the time only" : "Complete a run to see its trace", 0);
         }
         line(out, 845, 111, 365, 40, "Run results", 2);
-        const unsigned values[] = {review_.split, review_.elapsed ? review_.elapsed : records_.last_ms};
-        const char* const names[] = {"0-30 mph", "0-60 mph"};
-        for (unsigned i = 0; i < 2; ++i) {
-            const int y = 158 + 48 * int(i);
+        const unsigned values[] = {review_.elapsed ? review_.elapsed : records_.last_ms, review_.split,
+                                   review_.split ? review_.elapsed - review_.split : 0};
+        const char* const names[] = {"0-60 mph", "0-30 mph", "30-60 mph"};
+        for (unsigned i = 0; i < 3; ++i) {
+            const int y = 154 + 43 * int(i);
             line(out, 845, y, 145, 38, names[i], 1);
             strcpy(text, "--");
             if (values[i]) {
@@ -744,33 +986,73 @@ void View::drawDetails(uint32_t* out) const {
             line(out, 1010, y, 196, 38, text, 2);
         }
         if (review_.elapsed) {
-            snprintf(text, sizeof text, "Peak %.0f mph  |  Gap %u ms", review_.peak * .621371, review_.gap);
-            line(out, 845, 262, 362, 39, text, 0);
+            snprintf(text, sizeof text, "Peak %.0f mph  |  Max gap %u ms", review_.peak * .621371, review_.gap);
+            line(out, 845, 292, 362, 39, text, 0);
             const char* source = sourceName(review_.source);
             snprintf(text, sizeof text, "%s%s%s", *source ? source : "Source unknown",
                      review_.best ? "  |  New best" : "", review_.saved ? "" : "  |  Unsaved");
-            line(out, 845, 312, 362, 39, text, 0);
-        } else if (records_.last_ms) line(out, 845, 262, 362, 44, "Last saved result", 0);
-        line(out, 52, 430, 1176, 40, "Closed course   |   Estimates from vehicle speed   |   Trace starts at the last standstill sample", 0);
+            line(out, 845, 342, 362, 39, text, 0);
+        } else if (records_.last_ms) line(out, 845, 294, 362, 44, "Last saved result", 0);
+        const char* footer = "Closed course   |   Gold marks estimated crossings   |   Time axis starts at the last standstill sample";
+        if (review_.elapsed && !review_.saved)
+            footer = path_[0] ? "Run is in memory only   |   Press controller to retry saving"
+                              : "Run is in memory only   |   App storage unavailable";
+        line(out, 52, 430, 1176, 40, footer, 0);
     }
 }
 
 void View::drawOptions(uint32_t* out) const {
-    static const char* const names[]={"Shift point off","5,800 RPM","6,000 RPM","6,250 RPM","6,500 RPM","6,700 RPM","Reset session high"};
-    fill(out,790,12,448,456,0xff28201bu);
-    fill(out,790,12,4,456,0xffda9d4cu);
-    line(out,820,20,390,44,"Shift View options",2);
-    for(unsigned i=0;i<7;++i) {
-        const int y=72+int(i)*54;
-        if(i==cursor_) fill(out,806,y,418,50,0xff805335u);
-        if(i==selected_) fill(out,815,y+16,5,18,0xff35c5e9u);
-        line(out,837,y,370,50,names[i],1);
+    constexpr int Left = 770, X = Left + 32, W = 412;
+    constexpr uint32_t Focus = 0xff805335u;
+    fill(out, Left, 12, 466, 456, 0xff28201bu);
+    fill(out, Left, 12, 4, 456, Gold);
+    char value[48];
+    if (shift_menu_ == ShiftMenu::Custom) {
+        line(out, X, 30, W, 50, "Custom shift point", 2);
+        formatRpm(value, sizeof value, edit_rpm_, " RPM");
+        line(out, X, 112, W, 62, value, 2);
+        const int position = int((edit_rpm_ - ShiftViewState::MinCustomRpm) * (W - 6) /
+                                 (ShiftViewState::MaxCustomRpm - ShiftViewState::MinCustomRpm));
+        fill(out, X, 210, W, 4, Grid);
+        fill(out, X, 210, position, 4, Gold);
+        fill(out, X + position, 200, 6, 24, Gold);
+        line(out, X, 235, 154, 35, "1,000 RPM", 0);
+        line(out, X + 285, 235, W - 285, 35, "8,000 RPM", 0);
+        line(out, X, 318, W, 40, "Turn in 50 RPM steps", 1);
+        line(out, X, 372, W, 36, "Press to save   |   Back to cancel", 0);
+    } else if (shift_menu_ == ShiftMenu::Reset) {
+        line(out, X, 30, W, 56, "Reset session high?", 2);
+        line(out, X, 123, W, 36, "Recorded high", 1);
+        line(out, X, 168, W, 54, labels_[3], 2);
+        const char* const choices[] = {"Keep session high", "Reset high"};
+        for (int i = 0; i < 2; ++i) {
+            const int y = 270 + 58 * i;
+            if (int(confirm_reset_) == i) fill(out, X - 10, y, W + 10, 50, Focus);
+            line(out, X + 10, y, W - 10, 50, choices[i], 1);
+        }
+    } else {
+        line(out, X, 20, W, 46, "Shift settings", 2);
+        const unsigned active = selected_ < ShiftViewState::TargetCount ? selected_ : unsigned(ShiftViewState::CustomRow);
+        for (unsigned i = 0; i <= ShiftViewState::ResetRow; ++i) {
+            const int y = 71 + int(i) * 43;
+            if (i == cursor_) fill(out, X - 10, y, W + 10, 41, Focus);
+            if (i == active) fill(out, X - 3, y + 9, 5, 23, Gold);
+            const char* title = value;
+            if (i == 0) title = "Shift point off";
+            else if (i < ShiftViewState::CustomRow) formatRpm(value, sizeof value, ShiftViewState::target(i), " RPM");
+            else if (i == ShiftViewState::CustomRow) title = "Custom shift point  >";
+            else title = "Reset session high  >";
+            line(out, X + 10, y, W - 113, 41, title, 1);
+            if (i == active) line(out, X + W - 85, y, 86, 41, "Active", 0);
+        }
+        if (!save_failed_) line(out, X, 426, W, 32, "Press to choose   |   Back to close", 0);
     }
+    if (save_failed_) line(out, X, 426, W, 32, "Save failed. Press to retry.", 0);
 }
 
 bool View::draw(uint32_t* out) {
     if (!dirty_ || !out || deck_art_size<4) return false;
-    if (details_) {
+    if (page_ != Page::Overview) {
         drawDetails(out);
         if (options_) drawOptions(out);
         dirty_ = false;
@@ -786,6 +1068,8 @@ bool View::draw(uint32_t* out) {
         if (u16(item+2)) {
             if (app_==App::Warmup && model==51 && labels_[0][0]) {
                 line(out,x+15,y,w-18,h,labels_[0],1);
+            } else if (app_ == App::Warmup && model >= 80 && model <= 82 && images_[model] >= 59035) {
+                line(out, x+6, y, w-8, h, images_[model] == 59035 ? "Diagnostics only" : "Signal stale", 0);
             } else if (model<ModelCount) blit(out,x,y,sprite(images_[model]));
         } else if(slot<4) {
             const unsigned font=(app_==App::Drive && slot<3) || (app_==App::Shift && slot==1) ? 2 : 1;

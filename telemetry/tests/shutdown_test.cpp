@@ -26,6 +26,18 @@ int main() {
     DeckCollector *c = deck_telemetry_start(DECK_DRIVE);
     assert(c && deck_telemetry_stop(c) == 1 && cancelled);
 
+    c = deck_telemetry_start(DECK_SHIFT);
+    assert(c);
+    const uint64_t now = monotonic_ms();
+    deck_store_set(&c->store, DECK_LINK_DIAG, CH_RPM, 3500, 1, now - 800, 0);
+    deck_store_set(&c->store, DECK_LINK_CDS, CH_RPM, 3200, 1, now - 150, 0);
+    DeckTelemetry read[3];
+    assert(deck_telemetry_read(c, read, 2) == 2);
+    assert(read[0].rpm.source == DECK_LINK_DIAG && read[1].rpm.source == DECK_LINK_DIAG);
+    assert(deck_telemetry_read(c, read, 3) == 1);
+    assert(read[0].rpm.source == DECK_LINK_CDS && read[0].rpm.sampled_ms == now - 150);
+    assert(deck_telemetry_stop(c) == 1);
+
     c = deck_telemetry_start(DECK_DRIVE);
     assert(c && pthread_create(&c->worker, NULL, finish_worker, c) == 0);
     c->has_worker = 1;

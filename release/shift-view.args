@@ -17,7 +17,7 @@ Menu|Shift View
 --text
 Displays engine RPM and road speed with a selectable shift indicator.
 --text
-The shift indicator starts off. The selected threshold is stored in the app's private data directory.
+Choose a preset or set 1,000 to 8,000 RPM in 50-RPM steps. The indicator starts off and remembers your choice.
 --text
 Optional diagnostics use the read-only control units listed in NBT Manager.
 --text

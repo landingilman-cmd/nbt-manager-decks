@@ -25,7 +25,9 @@ typedef struct DeckCollector DeckCollector;
 int deck_reading_fresh(const DeckReading *r, uint64_t now_ms, unsigned max_age_ms);
 DeckCollector *deck_telemetry_start(DeckProfile profile);
 void deck_telemetry_snapshot(DeckCollector *collector, DeckTelemetry *out);
-size_t deck_telemetry_drain(DeckCollector *collector, DeckTelemetry *out, size_t capacity);
+/* Drain queued events first. If space remains, append the source selection at
+ * the current time so an expired diagnostic reading can fall back to car data. */
+size_t deck_telemetry_read(DeckCollector *collector, DeckTelemetry *out, size_t capacity);
 int deck_telemetry_stop(DeckCollector *collector);
 #ifdef __cplusplus
 }
