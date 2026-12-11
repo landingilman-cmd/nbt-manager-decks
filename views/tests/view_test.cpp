@@ -15,6 +15,10 @@ struct ViewProbe {
     static const char* label(const View& view, unsigned i) { return view.labels_[i]; }
     static unsigned asset(const View& view, unsigned i) { return view.images_[i]; }
     static const launch_timer& timer(const View& view) { return view.timer_; }
+    static bool details(const View& view) { return view.details_; }
+    static const View::RunReview& review(const View& view) { return view.review_; }
+    static const View::History::Bucket* bucket(const View& view, unsigned channel, uint64_t time,
+                                                unsigned interval) { return view.history_[channel].at(time, interval); }
     static bool menu(const View& view) { return view.options_; }
     static unsigned last(const View& view) { return view.records_.last_ms; }
 };
@@ -69,25 +73,47 @@ static void drive(const char* dir) {
     d.oil_c=sample(90,200); d.ethanol_pct=sample(43,200);
     v.update(d,200);
     assert(strcmp(P::label(v,0),"0.0")==0);
-    assert(strcmp(P::label(v,1),"43")==0);
+    assert(strcmp(P::label(v,1),"0.0")==0);
     assert(strcmp(P::label(v,2),"194.0")==0);
     assert(P::asset(v,112)==58420);
     d.ethanol_pct.valid=0;
     v.update(d,215);
-    assert(strcmp(P::label(v,1),"--")==0 && strstr(P::label(v,3),"Active ethanol unavailable"));
+    assert(strcmp(P::label(v,1),"0.0")==0 && strstr(P::label(v,3),"All 4 readings live"));
     render(v,dir,"DriveView-idle");
     d.transport=DECK_LINK_MIXED;
     d.oil_c.source=DECK_LINK_CDS;
     v.update(d,216);
-    assert(strcmp(P::label(v,3),"Diag + CDS  |  Active ethanol unavailable")==0);
+    assert(strcmp(P::label(v,3),"Diag + CDS  |  All 4 readings live")==0);
     render(v,dir,"DriveView-mixed");
     d.speed_kph=sample(100,250);
     v.update(d,250);
     assert(P::asset(v,111)==58426 && P::asset(v,112)==58422);  // 62 mph
-    assert(strstr(P::label(v,3),"Active ethanol unavailable"));
-    v.update(d,6750);
+    assert(strstr(P::label(v,3),"All 4 readings live"));
+    for (unsigned i = 1; i <= 60; ++i) {
+        const uint64_t t = 300 + 500 * i;
+        d.updated_ms = t;
+        d.rpm = sample(1300 + (i * 217) % 3500, t);
+        d.speed_kph = sample(80, t, DECK_LINK_CDS);
+        d.boost_psi = sample((i * 37) % 190 * .1, t);
+        d.oil_c = sample(92, t, DECK_LINK_CDS);
+        if (i == 41) d.boost_psi.valid = 0;
+        v.update(d, t);
+    }
+    assert(!P::bucket(v, 0, 20800, 500));
+    assert(P::bucket(v, 0, 21300, 500) && !P::bucket(v, 0, 21300, 500)->joins_previous);
+    assert(!v.input(Input::Down, 30300) && P::details(v));
+    render(v,dir,"DriveView-live-traces");
+    assert(!v.input(Input::Select, 30300) && strcmp(P::label(v,1),"--")==0);
+    v.update(d,30320);
+    assert(strcmp(P::label(v,1),"--")==0);
+    d.boost_psi = sample(5.5, 30400);
+    d.updated_ms = 30400;
+    v.update(d,30400);
+    assert(strcmp(P::label(v,1),"5.5")==0);
+    assert(!v.input(Input::Back, 30400) && !P::details(v));
+    v.update(d,34500);
     assert(strcmp(P::label(v,3),"Vehicle telemetry stale")==0);
-    assert(v.input(Input::Back,6750));
+    assert(v.input(Input::Back,34500));
 }
 
 static void warm(const char* dir) {
@@ -108,15 +134,31 @@ static void warm(const char* dir) {
     d.transport=DECK_LINK_CDS; d.updated_ms=9100;
     d.oil_c=sample(24,9100,DECK_LINK_CDS); d.trans_c.valid=0;
     v.update(d,9100);
-    assert(strcmp(P::label(v,0),"CDS  |  Vehicle data")==0);
+    assert(strcmp(P::label(v,0),"Car data (CDS)")==0);
     assert(P::asset(v,80)==59031 && P::asset(v,82)==59035);
     d.transport=DECK_LINK_MIXED; d.trans_c=sample(36,9100);
     v.update(d,9101);
-    assert(strcmp(P::label(v,0),"Diag + CDS")==0 && P::asset(v,51)==59003);
+    assert(strcmp(P::label(v,0),"Diagnostics + car data")==0 && P::asset(v,51)==59003);
     render(v,dir,"WarmupView-mixed");
     v.update(d,12600);
     assert(P::asset(v,51)==59005 && P::asset(v,80)==59030);
-    assert(v.input(Input::Back,12600));
+    for (unsigned i = 1; i <= 60; ++i) {
+        const uint64_t t = 13000 + i * 2000;
+        d.updated_ms = t;
+        d.oil_c = sample(24 + i, t, DECK_LINK_CDS);
+        d.coolant_c = sample(51 + i * .75, t);
+        d.trans_c = sample(36 + i * .55, t);
+        v.update(d, t);
+    }
+    assert(!v.input(Input::Select,133000) && P::details(v));
+    render(v,dir,"WarmupView-thermal-history");
+    assert(P::bucket(v, 0, 131000, 2000));
+    d.updated_ms = 135000;
+    d.oil_c = sample(85,135000,DECK_LINK_DIAG);
+    v.update(d,135000);
+    assert(!P::bucket(v, 0, 131000, 2000));
+    assert(P::bucket(v, 1, 131000, 2000));
+    assert(!v.input(Input::Back,135000) && v.input(Input::Back,135000));
 }
 
 static void speed(View& v, DeckTelemetry& d, unsigned t, int kph) {
@@ -174,7 +216,16 @@ static void sprint(const char* dir) {
     assert(P::asset(v,52)==kSprintProgress+kSprintProgressSteps);
     View reopened(App::Sprint,dir); reopened.update(d,2800);
     assert(P::last(reopened)==1065 && P::asset(reopened,79)==kSprintSmall+6);
-    assert(v.input(Input::Back,2800));
+    assert(P::review(v).elapsed == 1065 && P::review(v).split == 582 && P::review(v).gap == 250);
+    assert(P::review(v).trace.duration == 1150);
+    assert(!v.input(Input::Down, 2800) && P::details(v));
+    render(v,dir,"SprintTimer-run-review");
+    v.update(d, 3650);
+    assert(P::review(v).elapsed == 1065 && P::timer(v).state == LT_DONE);
+    speed(v,d,3700,0);
+    speed(v,d,3780,8);
+    assert(P::timer(v).state==LT_RUNNING && P::review(v).elapsed==1065);
+    assert(!v.input(Input::Back,3780) && v.input(Input::Back,3780));
 }
 
 static void shift(const char* dir) {
@@ -206,7 +257,18 @@ static void shift(const char* dir) {
     no_storage.input(Input::Select,1900); no_storage.input(Input::Down,1900);
     no_storage.input(Input::Select,1900);
     assert(strcmp(P::label(no_storage,1),"Off")==0 && strstr(P::label(no_storage,0),"could not be saved"));
-    assert(v.input(Input::Back,1900));
+    for (unsigned i = 1; i <= 60; ++i) {
+        const uint64_t t = 1900 + i * 500;
+        d.updated_ms = t;
+        d.rpm = sample(3100 + (i * 203) % 3200, t);
+        d.speed_kph = sample(80, t, DECK_LINK_CDS);
+        v.update(d, t);
+    }
+    assert(!v.input(Input::Up, 31900) && P::details(v));
+    render(v,dir,"ShiftView-rpm-trace");
+    assert(!v.input(Input::Select, 31900) && P::menu(v));
+    assert(!v.input(Input::Back, 31900) && P::details(v));
+    assert(!v.input(Input::Back, 31900) && v.input(Input::Back, 31900));
 }
 
 int main(int argc,char** argv) {

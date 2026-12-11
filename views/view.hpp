@@ -42,6 +42,55 @@ private:
     void label(unsigned slot, const char* value);
     void glyphs(unsigned model, unsigned base, unsigned width, const char* alphabet,
                 const char* value, unsigned blank, bool center = false);
+    struct History {
+        enum { Capacity = 61 };
+        struct Bucket {
+            uint64_t time;
+            float low, high, latest;
+            bool joins_previous;
+        };
+        Bucket buckets[Capacity];
+        uint64_t newest, cutoff;
+        int source;
+        bool valid;
+        History();
+        void reset(uint64_t through);
+        void observe(const DeckReading& reading, uint64_t now, unsigned age, unsigned interval);
+        const Bucket* at(uint64_t time, unsigned interval) const;
+    };
+    struct RunTrace {
+        enum { Interval = 250, Capacity = (LT_TIMEOUT_MS + 1000) / Interval + 1 };
+        struct Sample {
+            unsigned milliseconds;
+            int kph;
+        };
+        Sample samples[Capacity];
+        uint64_t zero;
+        unsigned duration;
+        void start(uint64_t standstill);
+        void record(uint64_t time, int kph);
+    };
+    struct RunReview {
+        RunTrace trace;
+        unsigned split, elapsed, gap;
+        int peak, source;
+        bool best, saved;
+    };
+    History history_[3];
+    RunTrace run_trace_;
+    RunReview review_;
+    unsigned sprint_gap_;
+    bool details_, boost_peak_valid_;
+    double boost_peak_;
+    uint64_t reset_through_;
+
+    void updateDetails();
+    void drawDetails(uint32_t* out) const;
+    void drawOverviewExtras(uint32_t* out) const;
+    void drawHistory(uint32_t* out, const History& series, unsigned interval,
+                     int x, int y, int width, int height, double lo, double hi,
+                     double multiplier, double offset, uint32_t color) const;
+
     void drive();
     void warmup();
     void sprint();

@@ -15,9 +15,9 @@ driving.speedActual
 --property
 Menu|Sprint Timer
 --text
-Times acceleration from a standstill and displays a speed trace and saved records.
+Estimates 0-60 mph from standstill for closed-course use. Keeps saved records.
 --text
-Timing requires continuous fresh speed. A gap or change of source interrupts a run.
+Turn for the 0-30 split, last speed trace, and sampling gap. Timing requires continuous speed.
 --text
 Optional diagnostics use the read-only control units listed in NBT Manager.
 --icon

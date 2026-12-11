@@ -20,6 +20,8 @@ Displays engine RPM and road speed with a selectable shift indicator.
 The shift indicator starts off. The selected threshold is stored in the app's private data directory.
 --text
 Optional diagnostics use the read-only control units listed in NBT Manager.
+--text
+Turn the controller for a 30-second RPM trace with the selected shift point.
 --icon
 release/icons/shift-view.png
 --name
