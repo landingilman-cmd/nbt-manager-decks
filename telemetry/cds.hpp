@@ -9,7 +9,11 @@ public:
 private:
     DeckProfile profile_;
     nbt::app::CarData car_;
-    uint64_t seq_[3], last_poll_ms_;
-    bool seen_[3], active_[3], ready_;
+    struct Topic {
+        uint64_t seq;
+        enum State { Unseen, Waiting, Active, Missing } state;
+    } topics_[3];
+    uint64_t last_poll_ms_;
+    bool ready_;
 };
 #endif

@@ -11,43 +11,51 @@ bool enabled(DeckProfile profile,int i) {
            (profile==DECK_SPRINT && i==1) || (profile==DECK_WARMUP && i==2);
 }
 }
-DeckCarData::DeckCarData(DeckProfile profile) : profile_(profile), seq_{}, last_poll_ms_(0), seen_{}, active_{}, ready_(car_.init()) {
+DeckCarData::DeckCarData(DeckProfile profile) : profile_(profile), topics_{}, last_poll_ms_(0), ready_(car_.init()) {
     /* A cached value that predates launch has no usable monotonic age. Require
      * the next sequence for that topic. Newly created values can be used immediately. */
     if (ready_) {
         char value[201];
         for (int i=0;i<3;++i)
-            if (enabled(profile_,i)) seen_[i]=car_.read(names[i],value,sizeof value,&seq_[i]);
+            if (enabled(profile_,i) && car_.read(names[i],value,sizeof value,&topics_[i].seq))
+                topics_[i].state=Topic::Waiting;
     }
 }
 void DeckCarData::update(DeckCollector *c,uint64_t now) {
     if (!c || !ready_) return;
     for (int i=0;i<3;++i) {
         if (!enabled(profile_,i)) continue;
+        Topic& topic=topics_[i];
         char value[201];
         uint64_t seq;
         if (!car_.read(names[i],value,sizeof value,&seq)) {
-            if (active_[i]) deck_telemetry_cds(c,signals[i],0,0,now,0);
-            active_[i]=false;
+            if (topic.state==Topic::Active) deck_telemetry_cds(c,signals[i],0,0,now,0);
+            if (topic.state!=Topic::Unseen) topic.state=Topic::Missing;
             continue;
         }
-        if (seen_[i] && seq_[i]==seq) continue;
-        /* A restarted sequence or skipped speed events break Sprint interpolation.
-         * Signal the discontinuity before accepting the newest observation. */
-        const bool gap=seen_[i] && (seq<seq_[i] || seq-seq_[i]>1);
-        seen_[i]=true;
-        seq_[i]=seq;
-        /* The file carries a sequence but no acquisition timestamp. A value
-         * first seen after a suspended main loop cannot be certified fresh. */
-        if (last_poll_ms_ && (now<last_poll_ms_ || now-last_poll_ms_>=deck_max_age(signals[i]))) {
+        /* A restored file can contain a cached standstill. It was invalidated
+         * on disappearance. Use this sequence only as the new baseline. */
+        if (topic.state==Topic::Missing) {
+            topic.seq=seq;
+            topic.state=Topic::Waiting;
+            continue;
+        }
+        const bool seen=topic.state!=Topic::Unseen;
+        if (seen && topic.seq==seq) continue;
+        const bool restarted=seen && seq<topic.seq;
+        const bool gap=seen && seq>topic.seq && seq-topic.seq>1;
+        topic.seq=seq;
+        /* A rollback or polling pause also leaves the sample age unknown.
+         * Invalidate any previous reading and require a subsequent change. */
+        if (restarted || (last_poll_ms_ && (now<last_poll_ms_ || now-last_poll_ms_>=deck_max_age(signals[i])))) {
             deck_telemetry_cds(c,signals[i],0,0,now,1);
-            active_[i]=false;
+            topic.state=Topic::Waiting;
             continue;
         }
         double reading=0;
         const int valid=deck_cds_decode(signals[i],value,&reading);
         deck_telemetry_cds(c,signals[i],reading,valid,now,gap);
-        active_[i]=valid!=0;
+        topic.state=valid ? Topic::Active : Topic::Waiting;
     }
     last_poll_ms_=now;
 }

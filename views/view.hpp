@@ -37,6 +37,28 @@ private:
     ShiftMenu shift_menu_ = ShiftMenu::Targets;
     unsigned edit_rpm_ = 0;
     bool confirm_reset_ = false;
+    // Per-app preferences are independent of Sprint records and shift points.
+    // Stored IDs are stable across versions, independent of menu position.
+    enum Layout { FocusUS, FocusMetric, Classic, BoostUS, BoostMetric, CockpitUS, CockpitMetric };
+    unsigned layout_ = CockpitUS;
+    unsigned layout_cursor_ = 0;
+    char display_path_[384] = {};
+    bool display_menu_ = false, display_failed_ = false;
+    unsigned layoutCount() const { return app_ == App::Drive ? 7 : 5; }
+    static unsigned layoutAt(unsigned row) { return (row+5) % 7; }
+    bool metric() const { return layout_ == FocusMetric || layout_ == BoostMetric || layout_ == CockpitMetric; }
+    double degrees(double c) const { return metric() ? c : c * 1.8 + 32; }
+    double speed(double kph) const { return metric() ? kph : kph * .621371; }
+    double pressure(double psi) const { return metric() ? psi * .0689475729 : psi; }
+    const char* tempUnit() const { return metric() ? "C" : "F"; }
+    const char* speedUnit() const { return metric() ? "km/h" : "mph"; }
+    const char* boostUnit() const { return metric() ? "bar" : "psi"; }
+    void displayInput(Input action);
+    void drawDisplayMenu(uint32_t* out) const;
+    void drawFocus(uint32_t* out) const;
+    void drawCockpit(uint32_t* out) const;
+    void drawSprintReview(uint32_t* out) const;
+    void drawComparison(uint32_t* out) const;
     ThermalTrend trends_[3];
     // Each fluid can switch between vehicle feeds during a session. Keep their
     // observations separate so a change of sensor cannot create a temperature rise.
@@ -60,6 +82,8 @@ private:
             uint64_t time;
             float low, high, latest;
             bool joins_previous;
+            unsigned char source;
+            unsigned short sample_offset_ms; // last actual sample within the 500/2,000 ms bin
         };
         Bucket buckets[Capacity];
         uint64_t newest;
@@ -71,9 +95,18 @@ private:
     };
     using RunTrace = SprintRunTrace;
     using RunReview = SprintRunReview;
-    History history_[3];
+    // The charts keep collecting samples while a copy is inspected.
+    History history_[4], frozen_[4];
+    void cockpitGraph(uint32_t* out, const History& series, int x, int y, int w, int h,
+                      unsigned interval, double floorRange, uint32_t ink) const;
+    bool inspecting_ = false;
+    int anchor_ = -1;
+    unsigned offset_ = 0;
+    uint64_t frozen_time_ = 0;
+    void drawInspection(uint32_t* out) const;
     RunTrace run_trace_;
     RunReview review_;
+    RunReview best_run_{};
     unsigned sprint_gap_;
     enum class Page { Overview, Detail, Summary };
     Page page_ = Page::Overview;

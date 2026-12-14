@@ -11,6 +11,11 @@ Grant Car data and Diagnostics independently in NBT Manager.
 
 Ethanol content is unavailable. Missing or stale samples leave the affected measurements unavailable. A source change, gap or overflow interrupts Sprint Timer's timing continuity.
 
+When a previously seen car-data topic disappears and returns, or its sequence
+counter rolls back, its first value becomes a baseline. The reader waits for a
+subsequent update before treating that topic as fresh. A cached zero-speed file
+therefore cannot re-arm Sprint Timer on reconnect. Other topics continue to update.
+
 ## Diagnostic permissions
 
 NBT Manager 0.9.0 supplies bridge 1.12. Each app requests engine reads

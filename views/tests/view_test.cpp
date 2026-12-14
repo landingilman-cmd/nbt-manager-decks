@@ -25,9 +25,26 @@ struct ViewProbe {
     static bool confirmingPeak(const View& view) { return view.confirm_peak_reset_; }
     static const View::BoostPeak& peak(const View& view) { return view.peak_; }
     static const View::RunReview& review(const View& view) { return view.review_; }
+    static const View::RunReview& bestRun(const View& view) { return view.best_run_; }
+    static int anchor(const View& view) { return view.anchor_; }
     static const View::History::Bucket* bucket(const View& view, unsigned channel, uint64_t time,
                                                 unsigned interval) { return view.history_[channel].at(time, interval); }
     static bool menu(const View& view) { return view.options_; }
+    static bool layoutMenu(const View& v) { return v.display_menu_; }
+    static unsigned layout(const View& v) { return v.layout_; }
+    static bool failed(const View& v) { return v.display_failed_; }
+    static bool inspecting(const View& v) { return v.inspecting_; }
+    static unsigned offset(const View& v) { return v.offset_; }
+    static const View::History::Bucket* frozen(const View& v, unsigned i, unsigned t, unsigned interval) {
+        return v.frozen_[i].at(t,interval);
+    }
+    static bool comparison(const View& v) { return v.app_ == App::Sprint && v.page_ == View::Page::Summary; }
+    static void metric(View& v, bool on) {
+        v.layout_ = on ? View::FocusMetric : View::FocusUS;
+        v.dirty_ = true;
+        if (on) assert(v.speed(80)==80 && v.degrees(85)==85 && v.pressure(10)>.689 && v.pressure(10)<.690);
+        else assert(v.speed(80)>49 && v.speed(80)<50 && v.degrees(85)==185 && v.pressure(10)==10);
+    }
     static bool shiftSaveFailed(const View& view) { return view.save_failed_; }
     static unsigned editRpm(const View& view) { return view.edit_rpm_; }
     static bool thermalSummary(const View& view) { return view.app_ == App::Warmup && view.page_ == View::Page::Summary; }
@@ -77,6 +94,14 @@ static DeckReading sample(double v, uint64_t t, int source=DECK_LINK_DIAG) {
     return reading;
 }
 
+static void chooseLayout(View& v, unsigned index, unsigned t) {
+    assert(!v.input(Input::Options,t) && P::layoutMenu(v));
+    for (unsigned k = 0; k < 7; ++k) v.input(Input::Up,t);
+    for (unsigned k = 0; k < (index+2)%7; ++k) v.input(Input::Down,t);
+    assert(!v.input(Input::Select,t) && !P::layoutMenu(v));
+    assert(P::layout(v) == index);
+}
+
 static void drive(const char* dir) {
     View v(App::Drive,dir);
     DeckTelemetry d={};
@@ -115,11 +140,61 @@ static void drive(const char* dir) {
         v.update(d, t);
     }
     assert(!P::bucket(v, 0, 20800, 500));
+    render(v,dir,"DriveView-cockpit");
+    View steady(App::Drive,"");
+    steady.update(d,30300);
+    assert(steady.draw(pixels+1));
+    steady.update(d,30400);
+    assert(!steady.draw(pixels+1)); // A clock tick alone does not upload another texture.
+    v.input(Input::Options, 30300);
+    v.input(Input::Down, 30300);
+    render(v,dir,"DriveView-display");
+    assert(!v.input(Input::Back,30300) && !P::layoutMenu(v) && P::layout(v)==5);
+    chooseLayout(v,6,30300);
+    render(v,dir,"DriveView-cockpit-metric");
+    assert(P::layout(View(App::Drive,dir))==6);
+    chooseLayout(v,4,30300);
+    render(v,dir,"DriveView-boost-metric");
+    View persisted(App::Drive,dir);
+    assert(P::layout(persisted)==4);
+    chooseLayout(v,2,30300);
+    render(v,dir,"DriveView-classic");
+    chooseLayout(v,0,30300);
+    render(v,dir,"DriveView-focus");
+    chooseLayout(v,5,30300);
     assert(P::bucket(v, 0, 21300, 500) && !P::bucket(v, 0, 21300, 500)->joins_previous);
+    assert(P::bucket(v, 3, 30300, 500)->sample_offset_ms==300);
     assert(!v.input(Input::Down, 30300) && P::details(v));
     render(v,dir,"DriveView-live-traces");
+    assert(!v.input(Input::Options,30300) && P::inspecting(v));
+    for (int i=0; i<19; ++i) v.input(Input::Up,30300);
+    assert(P::offset(v)==19 && !P::frozen(v,0,20800,500));
+    assert(P::frozen(v,2,20800,500)->source==DECK_LINK_CDS);
+    render(v,dir,"DriveView-inspect-gap");
+    v.input(Input::Select,30300);
+    v.input(Input::Down,30300);
+    assert(P::anchor(v)==19 && P::offset(v)==18);
+    render(v,dir,"DriveView-pinned-gap");
+    v.input(Input::Select,30300);
+    assert(P::anchor(v)==-1);
+    render(v,dir,"DriveView-inspect");
+    v.input(Input::Select,30300);
+    render(v,dir,"DriveView-pinned-same");
+    for (int i=0; i<75; ++i) v.input(Input::Up,30300);
+    assert(P::offset(v)==60);
+    for (int i=0; i<75; ++i) v.input(Input::Down,30300);
+    assert(!P::offset(v));
+    assert(P::anchor(v)==18);
+    render(v,dir,"DriveView-pinned");
+    assert(!v.input(Input::Back,30300) && !P::inspecting(v) && P::details(v));
+    assert(P::anchor(v)==-1);
+    P::metric(v,true);
+    render(v,dir,"DriveView-metric-traces");
     assert(!v.input(Input::Select, 30300) && P::peakPage(v));
     const auto peak = P::peak(v);
+    assert(peak.speed.value==80 && peak.oil.value==92);
+    render(v,dir,"DriveView-metric-peak");
+    P::metric(v,false);
     assert(peak.boost.value > 18 && peak.speed.source == DECK_LINK_CDS);
     render(v,dir,"DriveView-peak-snapshot");
     v.input(Input::Down, 30300);
@@ -180,6 +255,41 @@ static void drive(const char* dir) {
     f.boost_psi = sample(18.2, 2900);
     fallback.update(f, 2900);
     assert(!P::confirmingPeak(fallback)); // Do not clear a new peak on an old confirmation.
+
+    // Inspecting is read-only, even after live data overwrites the full ring.
+    View rolling(App::Drive,"");
+    f.rpm=sample(2345,1000); rolling.update(f,1000);
+    rolling.input(Input::Down,1000); rolling.input(Input::Options,1000);
+    assert(rolling.draw(pixels+1));
+    f.rpm=sample(6100,31500); rolling.update(f,31500);
+    assert(!rolling.draw(pixels+1));
+    assert(P::frozen(rolling,1,1000,500)->latest==2345 && !P::bucket(rolling,1,1000,500));
+    assert(P::bucket(rolling,1,31500,500)->latest==6100);
+    rolling.input(Input::Back,31500);
+    assert(!P::inspecting(rolling) && rolling.draw(pixels+1));
+    rolling.input(Input::Back,31500);
+    chooseLayout(rolling,1,31500); // No app storage, session-only.
+    char path[640];
+    snprintf(path,sizeof path,"%s/missing-folder",dir);
+    View cannot_save(App::Drive,path);
+    cannot_save.input(Input::Options,10); cannot_save.input(Input::Down,10);
+    cannot_save.input(Input::Select,10);
+    assert(P::failed(cannot_save) && P::layoutMenu(cannot_save) && P::layout(cannot_save)==5);
+    cannot_save.input(Input::Back,10);
+    assert(!P::layoutMenu(cannot_save) && !P::failed(cannot_save));
+    snprintf(path,sizeof path,"%s/DriveView.display",dir);
+    const unsigned char corrupt[]={'G',1,250,0};
+    assert(savePersistentBytes(path,corrupt,sizeof corrupt));
+    View bad(App::Drive,dir);
+    assert(P::layout(bad)==5);
+    f.rpm=sample(1550,7500,DECK_LINK_CDS);
+    f.speed_kph=sample(72,7500,DECK_LINK_CDS);
+    f.oil_c=sample(80,7500,DECK_LINK_CDS);
+    f.updated_ms=7500; f.transport=DECK_LINK_CDS;
+    bad.update(f,7500);
+    render(bad,dir,"DriveView-car-only");
+    bad.update(f,12000);
+    render(bad,dir,"DriveView-outage");
 }
 
 static void warm(const char* dir) {
@@ -191,6 +301,15 @@ static void warm(const char* dir) {
     v.update(d,100);
     assert(P::asset(v,81) == 59035 && P::asset(v,82) == 59035);
     render(v,dir,"WarmupView-car-data-only");
+    View cold(App::Warmup,"");
+    DeckTelemetry extreme=d;
+    extreme.oil_c=sample(-40,100,DECK_LINK_CDS);
+    cold.update(extreme,100);
+    extreme.oil_c=sample(170,11000,DECK_LINK_CDS);
+    extreme.updated_ms=11000;
+    cold.update(extreme,11000);
+    assert(P::capture(cold,0).first_c==-40 && P::capture(cold,0).peak_c==170);
+    render(cold,dir,"WarmupView-oil-range");
     d.transport=DECK_LINK_DIAG;
     for (unsigned i=0;i<=8;++i) {
         const unsigned t=1000+i*1000;
@@ -222,15 +341,31 @@ static void warm(const char* dir) {
         d.trans_c = sample(36 + i * .55, t);
         v.update(d, t);
     }
+    render(v,dir,"WarmupView-cockpit");
     assert(!v.input(Input::Select,133000) && P::details(v));
     render(v,dir,"WarmupView-thermal-history");
     assert(P::bucket(v, 0, 131000, 2000));
     int low, high;
     P::thermalLimits(v, low, high);
     assert(low <= 77 && high >= 205 && high-low < 180);
+    P::metric(v,true); P::thermalLimits(v,low,high);
+    assert(low==20 && high==100);
+    render(v,dir,"WarmupView-metric-history");
+    v.input(Input::Options,133000);
+    for(int i=0; i<17; ++i) v.input(Input::Up,133000);
+    assert(P::inspecting(v) && P::offset(v)==17);
+    render(v,dir,"WarmupView-inspect");
+    v.input(Input::Select,133000);
+    for(int i=0; i<17; ++i) v.input(Input::Down,133000);
+    assert(P::anchor(v)==17 && !P::offset(v));
+    render(v,dir,"WarmupView-pinned");
+    v.input(Input::Options,133000);
+    assert(!P::inspecting(v));
     assert(!v.input(Input::Select,133000) && P::thermalSummary(v));
     assert(P::capture(v,0).first_c == 24 && P::capture(v,0).peak_c == 84);
     assert(P::capture(v,1).first_c == 50 && P::capture(v,1).peak_c == 96);
+    render(v,dir,"WarmupView-metric-summary");
+    P::metric(v,false);
     render(v,dir,"WarmupView-session-summary");
     assert(!v.input(Input::Back,133000) && P::details(v) && !P::thermalSummary(v));
     d.updated_ms = 135000;
@@ -262,6 +397,13 @@ static void warm(const char* dir) {
     P::thermalLimits(v, low, high);
     assert(low == 0 && high == 240);
     assert(!v.input(Input::Back,270000) && v.input(Input::Back,270000));
+    View outage(App::Warmup,"");
+    DeckTelemetry x={};
+    x.oil_c=sample(82,15000); outage.update(x,15000);
+    x.oil_c.valid=0; x.oil_c.sampled_ms=15050; outage.update(x,15050);
+    assert(P::bucket(outage,0,15000,2000)->latest==82);
+    x.oil_c=sample(83,16000); outage.update(x,16000);
+    assert(!P::bucket(outage,0,16000,2000)->joins_previous);
 }
 
 static void speed(View& v, DeckTelemetry& d, unsigned t, int kph) {
@@ -270,6 +412,8 @@ static void speed(View& v, DeckTelemetry& d, unsigned t, int kph) {
     d.speed_kph.valid=kph>=0;
     v.update(d,t);
 }
+
+#include "sprint_overlay.inc"
 
 static DeckTelemetry diagnosticSpeed(DeckStore& store, unsigned t, unsigned char raw) {
     const unsigned char reply[] = {0x41, 0x0d, raw};
@@ -309,6 +453,10 @@ static void sprintStorage(const char* dir) {
     assert(savePersistentBytes(path, legacy, sizeof legacy));
     View upgraded(App::Sprint, dir);
     assert(P::last(upgraded) == 4402 && !P::review(upgraded).elapsed);
+    upgraded.input(Input::Down,1); upgraded.input(Input::Down,1);
+    assert(P::comparison(upgraded));
+    render(upgraded,dir,"SprintTimer-comparison");
+    upgraded.input(Input::Back,1); upgraded.input(Input::Back,1);
     DeckTelemetry d = {};
     speed(upgraded, d, 100, 0); speed(upgraded, d, 200, 10);
     speed(upgraded, d, 350, 65); speed(upgraded, d, 520, 100);
@@ -371,6 +519,7 @@ static void sprintDeadline(const char* dir) {
 }
 
 static void sprint(const char* dir) {
+    sprintOverlayTests(dir);
     // A legal run near one minute can span more than 61.25 s of raw samples
     // when both start and finish fall between widely spaced observations.
     {
@@ -440,6 +589,7 @@ static void sprint(const char* dir) {
     speed(v,d,1600,0); speed(v,d,1700,5); speed(v,d,1800,10);
     speed(v,d,2050,35); speed(v,d,2300,60); speed(v,d,2550,85); speed(v,d,2750,105);
     assert(P::timer(v).state==LT_DONE && P::last(v)==1065);
+    render(v,dir,"SprintTimer-cockpit");
     assert(P::timer(v).split30_ms==582 && P::asset(v,51)==kSprintStatus+5);
     assert(P::asset(v,kSprintTraceModel)>kSprintTrace);
     assert(P::asset(v,52)==kSprintProgress+kSprintProgressSteps);
@@ -458,6 +608,10 @@ static void sprint(const char* dir) {
     assert(!v.input(Input::Down, 2800) && P::details(v));
     assert(!reopened.input(Input::Down, 2800) && P::details(reopened));
     render(reopened,dir,"SprintTimer-run-review");
+    assert(!reopened.input(Input::Select,2800) && P::comparison(reopened));
+    render(reopened,dir,"SprintTimer-first-run");
+    assert(!reopened.input(Input::Back,2800) && !P::comparison(reopened) && P::details(reopened));
+    render(v,dir,"SprintTimer-completed-review");
     v.update(d, 3650);
     assert(P::review(v).elapsed == 1065 && P::timer(v).state == LT_DONE);
     speed(v,d,3700,0);
@@ -484,20 +638,20 @@ static void shift(const char* dir) {
     d.updated_ms=1000; d.transport=DECK_LINK_DIAG;
     v.update(d,1000);
     assert(strcmp(P::label(v,1),"Off")==0 && P::asset(v,51)==61610);
-    assert(!v.input(Input::Options,1000) && P::menu(v));
+    assert(!v.input(Input::Select,1000) && P::menu(v));
     assert(!v.input(Input::Back,1000) && !P::menu(v));
     assert(!v.input(Input::Select,1000) && P::menu(v));
     v.input(Input::Down,1000); v.input(Input::Down,1000); v.input(Input::Select,1000);
     assert(!P::menu(v) && strcmp(P::label(v,1),"6,000 RPM")==0 && P::asset(v,51)==61618);
     render(v,dir,"ShiftView-target");
-    v.input(Input::Options,1000);
+    v.input(Input::Select,1000);
     render(v,dir,"ShiftView-options");
     for(unsigned i=0;i<5;++i) v.input(Input::Down,1000);
     v.input(Input::Select,1000);
     render(v,dir,"ShiftView-reset-confirmation");
     v.input(Input::Select,1000);
     assert(!P::menu(v) && strcmp(P::label(v,3),"6,000 RPM")==0);
-    v.input(Input::Options,1000);
+    v.input(Input::Select,1000);
     for(unsigned i=0;i<5;++i) v.input(Input::Down,1000);
     v.input(Input::Select,1000); v.input(Input::Down,1000); v.input(Input::Select,1000);
     assert(strcmp(P::label(v,3),"--")==0);
@@ -506,7 +660,7 @@ static void shift(const char* dir) {
     View reopened(App::Shift,dir); reopened.update(d,1750);
     assert(strcmp(P::label(reopened,1),"6,000 RPM")==0 && P::asset(reopened,51)==61610);
     assert(strcmp(P::label(reopened,0),"Telemetry stale")==0);
-    reopened.input(Input::Options,1750); reopened.input(Input::Up,1750);
+    reopened.input(Input::Select,1750); reopened.input(Input::Up,1750);
     reopened.input(Input::Select,1750);
     View changed(App::Shift,dir); changed.update(d,1850);
     assert(strcmp(P::label(changed,1),"5,800 RPM")==0);
@@ -525,14 +679,24 @@ static void shift(const char* dir) {
         d.speed_kph = sample(80, t, DECK_LINK_CDS);
         v.update(d, t);
     }
+    render(v,dir,"ShiftView-cockpit");
     assert(!v.input(Input::Down, 31900) && P::details(v));
     render(v,dir,"ShiftView-rpm-trace");
+    v.input(Input::Options,31900); v.input(Input::Up,31900);
+    assert(P::inspecting(v));
+    render(v,dir,"ShiftView-inspect");
+    v.input(Input::Select,31900);
+    v.input(Input::Down,31900);
+    assert(P::anchor(v)==1 && !P::offset(v));
+    render(v,dir,"ShiftView-pinned");
+    v.input(Input::Back,31900);
+    assert(!P::inspecting(v) && P::anchor(v)==-1);
     assert(!v.input(Input::Select, 31900) && P::menu(v));
     assert(!v.input(Input::Back, 31900) && P::details(v));
     assert(!v.input(Input::Back, 31900) && v.input(Input::Back, 31900));
 
     // Open the custom editor from the active preset (6000). Back discards edits.
-    v.input(Input::Options,31900);
+    v.input(Input::Select,31900);
     for(unsigned i=0;i<4;++i) v.input(Input::Down,31900);
     v.input(Input::Select,31900);
     assert(P::editRpm(v)==6000);
@@ -555,7 +719,7 @@ static void shift(const char* dir) {
     custom.update(d,32830);
     assert(strcmp(P::label(custom,2),"RPM unavailable")==0 && P::asset(custom,51)==61610);
     assert(strcmp(P::label(custom,3),"6,290 RPM")==0);
-    custom.input(Input::Options,32830); custom.input(Input::Select,32830);
+    custom.input(Input::Select,32830); custom.input(Input::Select,32830);
     assert(P::editRpm(custom)==6150); // restored custom setting focuses its editor
     for (unsigned i=0;i<150;++i) custom.input(Input::Up,32830);
     assert(P::editRpm(custom)==1000);
@@ -570,6 +734,7 @@ static void shift(const char* dir) {
     d.rpm = sample(20000,32900); upper.update(d,32900);
     assert(strcmp(P::label(upper,2),"RPM unavailable")==0 && !P::bucket(upper,0,32900,500));
     d.rpm = sample(9000,33000); upper.update(d,33000);
+    render(upper,dir,"ShiftView-dial-expanded");
     assert(!upper.input(Input::Down,33000) && P::details(upper));
     render(upper,dir,"ShiftView-extended-scale");
     // A 9000-RPM sample expands the axis. The 8000 target sits 17 pixels below its top.
@@ -585,6 +750,11 @@ static void shift(const char* dir) {
     assert(savePersistentBytes(path,prefs,sizeof prefs));
     View invalid(App::Shift,dir); invalid.update(d,33000);
     assert(strcmp(P::label(invalid,1),"Off")==0);
+    chooseLayout(invalid,1,33000);
+    View metricShift(App::Shift,dir);
+    assert(P::layout(metricShift)==1);
+    metricShift.update(d,33000);
+    assert(strcmp(P::label(metricShift,1),"Off")==0);
 }
 
 int main(int argc,char** argv) {
